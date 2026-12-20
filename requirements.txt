@@ -1,0 +1,5 @@
+pyserial==3.5
+pytest==9.2.0
+fastapi==0.168.3 
+uvicorn[standard]==0.58.0
+httpx2==2.18.1
