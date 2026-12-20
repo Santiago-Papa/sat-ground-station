@@ -101,3 +101,9 @@ def parse_telemetry(frame: bytes) -> Telemetry:
     if not isinstance(result, Telemetry):
         raise FrameError("not a telemetry frame")
     return result
+
+
+def encode_frame(frame_type: int, payload: bytes) -> bytes:
+    """Lo inverso de parse_frame: arma una trama completa (SYNC, cabecera, payload, CRC)."""
+    body = bytes([PROTOCOL_VERSION, frame_type, len(payload)]) + payload
+    return SYNC + body + crc16(body).to_bytes(CRC_SIZE, "little")

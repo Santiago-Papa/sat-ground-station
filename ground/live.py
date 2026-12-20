@@ -4,6 +4,7 @@ import threading
 import serial
 
 from ground.frame import Ack, Nak, Telemetry
+from ground.simulator import SimulatedSerial
 from ground.stream import FrameReader
 
 MODES = {0: "NOMINAL", 1: "SAFE"}
@@ -22,7 +23,14 @@ def format_frame(frame: Telemetry | Ack | Nak) -> str:
     )
 
 
-def receive_loop(ser: serial.Serial, reader: FrameReader) -> None:
+def open_link(port: str):
+    """'sim' abre el satélite simulado; cualquier otra cosa es un puerto serie real."""
+    if port == "sim":
+        return SimulatedSerial()
+    return serial.Serial(port, 115200, timeout=1)
+
+
+def receive_loop(ser, reader: FrameReader) -> None:
     """Corre en un hilo aparte: lee el puerto y muestra cada trama que llega."""
     while ser.is_open:
         try:
@@ -35,7 +43,7 @@ def receive_loop(ser: serial.Serial, reader: FrameReader) -> None:
 
 def main(port: str) -> None:
     reader = FrameReader()
-    with serial.Serial(port, 115200, timeout=1) as ser:
+    with open_link(port) as ser:
         threading.Thread(target=receive_loop, args=(ser, reader), daemon=True).start()
         print(f"Listening on {port}. Type a command and press Enter (Ctrl+C to stop).")
         print("Commands: PING, SET_RATE HIGH|MEDIUM|LOW, FORCE_SAFE, CLEAR_SAFE")
