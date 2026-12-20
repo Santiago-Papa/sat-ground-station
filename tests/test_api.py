@@ -40,3 +40,20 @@ def test_websocket_pushes_telemetry(monkeypatch):
         with client.websocket_connect("/ws/telemetry") as ws:
             data = ws.receive_json()
             assert "battery_pct" in data
+
+
+def test_panel_is_served(monkeypatch):
+    monkeypatch.setenv("GROUND_PORT", "sim")
+    with TestClient(app) as client:
+        r = client.get("/")
+        assert r.status_code == 200
+        assert "Ground Station" in r.text
+
+
+def test_switch_source(monkeypatch):
+    monkeypatch.setenv("GROUND_PORT", "sim")
+    with TestClient(app) as client:
+        r = client.post("/api/source", json={"source": "/dev/does-not-exist"})
+        assert r.status_code == 400
+        assert client.get("/api/status").json()["source"] == "sim"  # la anterior sigue andando
+        assert client.post("/api/source", json={"source": "sim"}).status_code == 200

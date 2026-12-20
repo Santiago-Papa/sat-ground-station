@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ground Station</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg:            #111111;
+    --surface-1:     #191919;
+    --surface-2:     #222222;
+    --border:        #2e2e2e;
+    --grid:          #2e2e2e;
+    --text-primary:  #efefef;
+    --text-secondary:#9c9c9c;
+    --series-1:      #338ced;   /* battery */
+    --series-2:      #e76624;   /* light */
+    --good:          #0aac23;
+    --warning:       #fbb315;
+    --critical:      #dc3c3d;
+    --accent:        #338ced;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --bg:            #f4f4f4;
+      --surface-1:     #ffffff;
+      --surface-2:     #f4f4f4;
+      --border:        #e2e2e2;
+      --grid:          #ececec;
+      --text-primary:  #191919;
+      --text-secondary:#666666;
+      --series-1:      #257de0;
+      --series-2:      #f47230;
+      --accent:        #257de0;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text-primary);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--surface-1);
+  }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; letter-spacing: .02em; }
+  header .spacer { flex: 1; }
+  main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; display: grid; gap: 16px; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  .card h2 { margin: 0 0 12px; font-size: 12px; font-weight: 600; text-transform: uppercase;
+             letter-spacing: .08em; color: var(--text-secondary); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+  .tile .value { font-size: 32px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .tile .value small { font-size: 16px; color: var(--text-secondary); font-weight: 500; }
+  .tile .sub { color: var(--text-secondary); margin-top: 6px; font-size: 13px; }
+  .meter { height: 6px; background: var(--surface-2); border-radius: 3px; margin-top: 10px; overflow: hidden; }
+  .meter > div { height: 100%; background: var(--series-1); border-radius: 3px; transition: width .4s; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+           font-size: 13px; font-weight: 600; border: 1px solid currentColor; }
+  .badge.good { color: var(--good); }
+  .badge.critical { color: var(--critical); }
+  .badge.warning { color: var(--warning); }
+  .badge.neutral { color: var(--text-secondary); }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; height: 220px; }
+  .chart .axis text { fill: var(--text-secondary); font-size: 11px; font-family: var(--mono); }
+  .tooltip {
+    position: absolute; pointer-events: none; background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 10px; font-size: 12px; white-space: nowrap; display: none;
+    box-shadow: 0 4px 12px rgba(0,0,0,.25);
+  }
+  .tooltip strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+  .tooltip .key { display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 6px; }
+  .tooltip .muted { color: var(--text-secondary); }
+  button, input, select {
+    font: inherit; color: var(--text-primary); background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 6px; padding: 7px 12px;
+  }
+  button { cursor: pointer; font-weight: 500; }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.danger:hover { border-color: var(--critical); }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; background: transparent; color: var(--text-secondary); }
+  .seg button.active { background: var(--accent); color: #fff; }
+  .commands { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .commands .group { display: flex; gap: 6px; align-items: center; padding-right: 10px; margin-right: 2px;
+                     border-right: 1px solid var(--border); }
+  .commands .group:last-child { border-right: 0; }
+  .commands .label { color: var(--text-secondary); font-size: 12px; margin-right: 2px; }
+  #log { margin-top: 12px; font-family: var(--mono); font-size: 12.5px; max-height: 180px; overflow-y: auto;
+         background: var(--surface-2); border-radius: 6px; padding: 8px 10px; }
+  #log div { padding: 2px 0; }
+  #log .time { color: var(--text-secondary); }
+  #log .ack { color: var(--good); font-weight: 600; }
+  #log .nak { color: var(--critical); font-weight: 600; }
+  #log .timeout { color: var(--warning); font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+  th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--text-secondary); font-weight: 500; font-size: 12px; }
+  th:first-child, td:first-child { text-align: left; }
+  .stats { display: flex; gap: 20px; flex-wrap: wrap; color: var(--text-secondary); font-size: 13px; }
+  .stats b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+  #error { color: var(--critical); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🛰 Ground Station</h1>
+  <span id="link" class="badge neutral">● connecting…</span>
+  <span class="spacer"></span>
+  <span id="error" role="alert"></span>
+  <span class="label" style="color:var(--text-secondary)">Source</span>
+  <div class="seg" role="group" aria-label="Data source">
+    <button id="src-sim" type="button">Simulator</button>
+    <button id="src-hw" type="button">Hardware</button>
+  </div>
+  <input id="port" value="/dev/ttyACM0" size="14" aria-label="Serial port">
+</header>
+
+<main>
+  <section class="tiles">
+    <div class="card tile">
+      <h2>Battery</h2>
+      <div class="value" id="battery">–</div>
+      <div class="meter"><div id="battery-bar" style="width:0%"></div></div>
+    </div>
+    <div class="card tile">
+      <h2>Mode</h2>
+      <div id="mode" class="badge neutral">–</div>
+      <div class="sub" id="mode-sub">SAFE &lt; 20 % · exit &gt; 40 %</div>
+    </div>
+    <div class="card tile">
+      <h2>Report rate</h2>
+      <div class="value" id="rate">–</div>
+      <div class="sub" id="rate-sub">&nbsp;</div>
+    </div>
+    <div class="card tile">
+      <h2>Light sensor</h2>
+      <div class="value" id="light">–</div>
+      <div class="sub" id="sun">&nbsp;</div>
+    </div>
+    <div class="card tile">
+      <h2>Last frame</h2>
+      <div class="value" id="seq">–</div>
+      <div class="sub" id="uptime">&nbsp;</div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Commands</h2>
+    <div class="commands">
+      <div class="group"><button data-cmd="PING">PING</button></div>
+      <div class="group">
+        <span class="label">SET_RATE</span>
+        <button data-cmd="SET_RATE HIGH">HIGH · 1 s</button>
+        <button data-cmd="SET_RATE MEDIUM">MEDIUM · 2 s</button>
+        <button data-cmd="SET_RATE LOW">LOW · 5 s</button>
+      </div>
+      <div class="group">
+        <button data-cmd="FORCE_SAFE" class="danger">FORCE_SAFE</button>
+        <button data-cmd="CLEAR_SAFE">CLEAR_SAFE</button>
+      </div>
+      <form class="group" id="free-form">
+        <input id="free" placeholder="custom command" size="16" aria-label="Custom command">
+        <button type="submit">Send</button>
+      </form>
+    </div>
+    <div id="log" aria-live="polite"><div class="time" id="log-empty">No commands sent yet. Replies (ACK / NAK) appear here.</div></div>
+  </section>
+
+  <section class="grid-2">
+    <div class="card">
+      <h2>Battery (%)</h2>
+      <div class="chart" id="chart-battery"></div>
+    </div>
+    <div class="card">
+      <h2>Light sensor (raw ADC)</h2>
+      <div class="chart" id="chart-light"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Link</h2>
+    <div class="stats">
+      <span>Frames received <b id="st-rx">0</b></span>
+      <span>Lost (seq gaps) <b id="st-lost">0</b></span>
+      <span>CRC / framing errors <b id="st-err">0</b></span>
+      <span>Source <b id="st-src">–</b></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Recent frames</h2>
+    <table>
+      <thead><tr><th>seq</th><th>uptime (s)</th><th>battery (%)</th><th>light</th><th>mode</th><th>rate</th><th>sun</th></tr></thead>
+      <tbody id="frames"></tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+const MODES = ["NOMINAL", "SAFE"];
+const RATES = ["HIGH", "MEDIUM", "LOW"];
+const PERIODS = ["1 frame / s", "1 frame / 2 s", "1 frame / 5 s"];
+const MAX_POINTS = 120;
+let frames = [];
+let currentSource = null;
+
+const $ = (id) => document.getElementById(id);
+
+// ---------- charts (SVG, one series each, shared hover behaviour) ----------
+function makeChart(container, opts) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  const tip = document.createElement("div");
+  tip.className = "tooltip";
+  container.append(svg, tip);
+  const M = { top: 10, right: 64, bottom: 22, left: 40 };
+  let data = [];
+
+  function el(name, attrs, parent) {
+    const e = document.createElementNS(ns, name);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    (parent || svg).appendChild(e);
+    return e;
+  }
+
+  function render() {
+    const W = svg.clientWidth || 600, H = svg.clientHeight || 220;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.textContent = "";
+    const css = getComputedStyle(document.documentElement);
+    const color = css.getPropertyValue(opts.colorVar).trim();
+    const grid = css.getPropertyValue("--grid").trim();
+    const muted = css.getPropertyValue("--text-secondary").trim();
+    const surface = css.getPropertyValue("--surface-1").trim();
+    const pw = W - M.left - M.right, ph = H - M.top - M.bottom;
+    const y = (v) => M.top + ph - (v - opts.min) / (opts.max - opts.min) * ph;
+
+    const axis = el("g", { class: "axis" });
+    for (const t of opts.ticks) {
+      el("line", { x1: M.left, x2: M.left + pw, y1: y(t), y2: y(t), stroke: grid, "stroke-width": 1 }, axis);
+      const label = el("text", { x: M.left - 8, y: y(t) + 4, "text-anchor": "end" }, axis);
+      label.textContent = t;
+    }
+    for (const r of opts.refs || []) {
+      el("line", { x1: M.left, x2: M.left + pw, y1: y(r.value), y2: y(r.value), stroke: muted,
+                   "stroke-width": 1.5, "stroke-dasharray": "6 4" });
+      const t = el("text", { x: M.left + pw + 6, y: y(r.value) + 4, fill: muted, "font-size": 11 });
+      t.textContent = r.label;
+    }
+    if (data.length === 0) {
+      const t = el("text", { x: M.left + pw / 2, y: M.top + ph / 2, fill: muted, "text-anchor": "middle" });
+      t.textContent = "waiting for telemetry…";
+      return;
+    }
+    const t0 = data[0].timestamp, t1 = Math.max(data[data.length - 1].timestamp, t0 + 1);
+    const x = (t) => M.left + (t - t0) / (t1 - t0) * pw;
+    const first = el("text", { x: M.left, y: H - 4, fill: muted, "font-size": 11 });
+    first.textContent = `${t0} s`;
+    const last = el("text", { x: M.left + pw, y: H - 4, fill: muted, "font-size": 11, "text-anchor": "end" });
+    last.textContent = `${data[data.length - 1].timestamp} s`;
+
+    const pts = data.map((d) => [x(d.timestamp), y(opts.value(d))]);
+    const line = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1)).join("");
+    if (opts.area) {
+      el("path", { d: `${line}L${pts[pts.length - 1][0]},${y(opts.min)}L${pts[0][0]},${y(opts.min)}Z`,
+                   fill: color, opacity: 0.1 });
+    }
+    el("path", { d: line, fill: "none", stroke: color, "stroke-width": 2,
+                 "stroke-linejoin": "round", "stroke-linecap": "round" });
+    const lp = pts[pts.length - 1];
+    el("circle", { cx: lp[0], cy: lp[1], r: 4, fill: color, stroke: surface, "stroke-width": 2 });
+
+    // hover layer: crosshair snaps to the nearest frame
+    const cross = el("line", { y1: M.top, y2: M.top + ph, stroke: muted, "stroke-width": 1, visibility: "hidden" });
+    const dot = el("circle", { r: 5, fill: color, stroke: surface, "stroke-width": 2, visibility: "hidden" });
+    const hit = el("rect", { x: M.left, y: 0, width: pw, height: H, fill: "transparent" });
+    hit.addEventListener("pointermove", (ev) => {
+      const box = svg.getBoundingClientRect();
+      const px = (ev.clientX - box.left) * (W / box.width);
+      let best = 0;
+      for (let i = 1; i < pts.length; i++) if (Math.abs(pts[i][0] - px) < Math.abs(pts[best][0] - px)) best = i;
+      const [cx, cy] = pts[best], d = data[best];
+      cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+      dot.setAttribute("cx", cx); dot.setAttribute("cy", cy); dot.setAttribute("visibility", "visible");
+      tip.textContent = "";
+      const key = document.createElement("span"); key.className = "key"; key.style.background = color;
+      const strong = document.createElement("strong"); strong.textContent = opts.format(opts.value(d));
+      const meta = document.createElement("div"); meta.className = "muted";
+      meta.textContent = `seq ${d.seq} · t = ${d.timestamp} s`;
+      tip.append(key, strong, meta);
+      tip.style.display = "block";
+      const left = cx * (box.width / W);
+      tip.style.left = Math.min(left + 12, box.width - tip.offsetWidth) + "px";
+      tip.style.top = "8px";
+    });
+    hit.addEventListener("pointerleave", () => {
+      cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden");
+      tip.style.display = "none";
+    });
+  }
+
+  new ResizeObserver(render).observe(container);
+  return { update(d) { data = d; render(); } };
+}
+
+const batteryChart = makeChart($("chart-battery"), {
+  min: 0, max: 100, ticks: [0, 25, 50, 75, 100], colorVar: "--series-1", area: true,
+  value: (d) => d.battery_pct, format: (v) => v.toFixed(1) + " %",
+  refs: [{ value: 40, label: "exit 40%" }, { value: 20, label: "SAFE 20%" }],
+});
+const lightChart = makeChart($("chart-light"), {
+  min: 0, max: 1023, ticks: [0, 250, 500, 750, 1000], colorVar: "--series-2",
+  value: (d) => d.light, format: (v) => String(v),
+  refs: [{ value: 500, label: "sun 500" }],
+});
+
+// ---------- telemetry ----------
+function setBadge(node, cls, text) {
+  node.className = "badge " + cls;
+  node.textContent = text;
+}
+
+function showLatest(t) {
+  $("battery").textContent = t.battery_pct.toFixed(1);
+  $("battery").insertAdjacentHTML("beforeend", " <small>%</small>");
+  $("battery-bar").style.width = t.battery_pct + "%";
+  if (t.mode === 1) setBadge($("mode"), "critical", "⚠ SAFE");
+  else setBadge($("mode"), "good", "✓ NOMINAL");
+  $("rate").textContent = RATES[t.rate] ?? t.rate;
+  $("rate-sub").textContent = PERIODS[t.rate] ?? "";
+  $("light").textContent = t.light;
+  $("sun").textContent = t.in_sun ? "☀ in sun" : "☾ eclipse";
+  $("seq").textContent = "#" + t.seq;
+  $("uptime").textContent = `uptime ${t.timestamp} s`;
+}
+
+function renderAll() {
+  batteryChart.update(frames);
+  lightChart.update(frames);
+  const body = $("frames");
+  body.textContent = "";
+  for (const t of frames.slice(-8).reverse()) {
+    const tr = document.createElement("tr");
+    for (const v of [t.seq, t.timestamp, t.battery_pct.toFixed(1), t.light,
+                     MODES[t.mode] ?? t.mode, RATES[t.rate] ?? t.rate, t.in_sun ? "yes" : "no"]) {
+      const td = document.createElement("td"); td.textContent = v; tr.appendChild(td);
+    }
+    body.appendChild(tr);
+  }
+  if (frames.length) showLatest(frames[frames.length - 1]);
+}
+
+function addFrame(t) {
+  const last = frames[frames.length - 1];
+  if (last && last.seq === t.seq && last.timestamp === t.timestamp) return;
+  if (last && t.timestamp < last.timestamp) frames = [];   // the satellite rebooted
+  frames.push(t);
+  if (frames.length > MAX_POINTS) frames.shift();
+  renderAll();
+}
+
+async function loadHistory() {
+  const r = await fetch(`/api/telemetry/history?limit=${MAX_POINTS}`);
+  frames = await r.json();
+  renderAll();
+}
+
+function connectWebSocket() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/ws/telemetry`);
+  ws.onmessage = (ev) => addFrame(JSON.parse(ev.data));
+  ws.onclose = () => setTimeout(connectWebSocket, 2000);   // reconnect if the server restarts
+}
+
+// ---------- link status + source ----------
+async function pollStatus() {
+  try {
+    const s = await (await fetch("/api/status")).json();
+    if (s.link_ok) setBadge($("link"), "good", "● LINK OK");
+    else setBadge($("link"), "critical", "● NO SIGNAL");
+    $("st-rx").textContent = s.frames_received;
+    $("st-lost").textContent = s.lost_frames;
+    $("st-err").textContent = s.crc_errors;
+    $("st-src").textContent = s.source;
+    if (s.source !== currentSource) {
+      currentSource = s.source;
+      $("src-sim").classList.toggle("active", s.source === "sim");
+      $("src-hw").classList.toggle("active", s.source !== "sim");
+      if (s.source !== "sim") $("port").value = s.source;
+    }
+  } catch {
+    setBadge($("link"), "warning", "● server offline");
+  }
+}
+
+async function switchSource(source) {
+  $("error").textContent = "";
+  const r = await fetch("/api/source", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }),
+  });
+  if (!r.ok) {
+    $("error").textContent = (await r.json()).detail;
+    return;
+  }
+  frames = [];
+  renderAll();
+  logLine("—", `source → ${source}`, "");
+  await pollStatus();
+}
+$("src-sim").onclick = () => switchSource("sim");
+$("src-hw").onclick = () => switchSource($("port").value.trim());
+
+// ---------- commands ----------
+function logLine(time, text, cls, detail) {
+  const row = document.createElement("div");
+  const t = document.createElement("span"); t.className = "time"; t.textContent = time + "  ";
+  const main = document.createElement("span"); main.textContent = text + " ";
+  row.append(t, main);
+  if (cls) {
+    const r = document.createElement("span"); r.className = cls; r.textContent = detail;
+    row.append(r);
+  }
+  $("log-empty")?.remove();
+  $("log").prepend(row);
+}
+
+async function sendCommand(command) {
+  const time = new Date().toLocaleTimeString();
+  const buttons = document.querySelectorAll(".commands button");
+  buttons.forEach((b) => (b.disabled = true));
+  try {
+    const r = await fetch("/api/commands", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command }),
+    });
+    const body = await r.json();
+    if (r.status === 504) logLine(time, `>> ${command}`, "timeout", "no reply");
+    else if (body.result === "ACK") logLine(time, `>> ${command}`, "ack", "ACK");
+    else if (body.result === "NAK") logLine(time, `>> ${command}`, "nak", `NAK ${body.reason}`);
+    else logLine(time, `>> ${command}`, "nak", "error");
+  } catch {
+    logLine(time, `>> ${command}`, "timeout", "server offline");
+  } finally {
+    buttons.forEach((b) => (b.disabled = false));
+  }
+}
+document.querySelectorAll("[data-cmd]").forEach((b) => (b.onclick = () => sendCommand(b.dataset.cmd)));
+$("free-form").onsubmit = (ev) => {
+  ev.preventDefault();
+  const v = $("free").value.trim();
+  if (v) sendCommand(v.toUpperCase());
+  $("free").value = "";
+};
+
+loadHistory();
+connectWebSocket();
+pollStatus();
+setInterval(pollStatus, 1000);
+</script>
+</body>
+</html>
