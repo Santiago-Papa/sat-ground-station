@@ -1,4 +1,4 @@
-from ground.frame import FRAME_SIZE, SYNC, FrameError, Telemetry, parse_telemetry
+from ground.frame import HEADER_SIZE, SYNC, Ack, FrameError, Nak, Telemetry, decode_frame, frame_size
 
 
 class FrameReader:
@@ -8,7 +8,7 @@ class FrameReader:
         self._buffer = bytearray()
         self.errors = 0
 
-    def feed(self, data: bytes) -> list[Telemetry]:
+    def feed(self, data: bytes) -> list[Telemetry | Ack | Nak]:
         self._buffer += data
         frames = []
         while True:
@@ -17,12 +17,15 @@ class FrameReader:
                 del self._buffer[:-1]
                 break
             del self._buffer[:start]
-            if len(self._buffer) < FRAME_SIZE:
+            if len(self._buffer) < HEADER_SIZE:
                 break
-            candidate = bytes(self._buffer[:FRAME_SIZE])
+            size = frame_size(self._buffer[4])
+            if len(self._buffer) < size:
+                break
+            candidate = bytes(self._buffer[:size])
             try:
-                frames.append(parse_telemetry(candidate))
-                del self._buffer[:FRAME_SIZE]
+                frames.append(decode_frame(candidate))
+                del self._buffer[:size]
             except FrameError:
                 self.errors += 1
                 del self._buffer[:1]

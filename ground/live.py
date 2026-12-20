@@ -1,29 +1,54 @@
 import sys
+import threading
+
 import serial
 
+from ground.frame import Ack, Nak, Telemetry
 from ground.stream import FrameReader
 
 MODES = {0: "NOMINAL", 1: "SAFE"}
 RATES = {0: "HIGH", 1: "MEDIUM", 2: "LOW"}
 
 
+def format_frame(frame: Telemetry | Ack | Nak) -> str:
+    if isinstance(frame, Ack):
+        return f"<< ACK {frame.command}"
+    if isinstance(frame, Nak):
+        return f"<< NAK {frame.reason}"
+    return (
+        f"seq={frame.seq:5d}  t={frame.timestamp:5d}s  light={frame.light:4d}  "
+        f"bat={frame.battery_pct:5.1f}%  mode={MODES.get(frame.mode, frame.mode)}  "
+        f"rate={RATES.get(frame.rate, frame.rate)}  sun={frame.in_sun}"
+    )
+
+
+def receive_loop(ser: serial.Serial, reader: FrameReader) -> None:
+    """Corre en un hilo aparte: lee el puerto y muestra cada trama que llega."""
+    while ser.is_open:
+        try:
+            data = ser.read(ser.in_waiting or 1)
+        except Exception:
+            break  # el puerto se cerró (por ejemplo, al salir con Ctrl+C)
+        for frame in reader.feed(data):
+            print(format_frame(frame))
+
+
 def main(port: str) -> None:
     reader = FrameReader()
     with serial.Serial(port, 115200, timeout=1) as ser:
-        print(f"Listening on {port} (Ctrl+C to stop)")
+        threading.Thread(target=receive_loop, args=(ser, reader), daemon=True).start()
+        print(f"Listening on {port}. Type a command and press Enter (Ctrl+C to stop).")
+        print("Commands: PING, SET_RATE HIGH|MEDIUM|LOW, FORCE_SAFE, CLEAR_SAFE")
         while True:
-            data = ser.read(ser.in_waiting or 1)
-            for t in reader.feed(data):
-                print(
-                    f"seq={t.seq:5d}  t={t.timestamp:5d}s  light={t.light:4d}  "
-                    f"bat={t.battery_pct:5.1f}%  mode={MODES.get(t.mode, t.mode)}  "
-                    f"rate={RATES.get(t.rate, t.rate)}  sun={t.in_sun}  errors={reader.errors}"
-                )
+            command = input().strip().upper()
+            if command:
+                ser.write((command + "\n").encode("ascii"))
+                print(f">> {command}")
 
 
 if __name__ == "__main__":
     port = sys.argv[1] if len(sys.argv) > 1 else "/dev/ttyACM0"
     try:
         main(port)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         print("\nStopped")

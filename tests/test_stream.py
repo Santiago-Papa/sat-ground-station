@@ -2,6 +2,8 @@ from ground.stream import FrameReader
 
 EXAMPLE = bytes.fromhex("AA 55 01 01 10 01 00 2A 00 00 00 52 03 D5 02 00 00 00 00 00 01 D7 B0")
 
+ACK_EXAMPLE = bytes.fromhex("AA 55 01 11 0C 53 45 54 5F 52 41 54 45 20 4C 4F 57 E7 A3")
+
 
 def test_one_complete_frame():
     reader = FrameReader()
@@ -42,3 +44,9 @@ def test_sync_split_across_reads():
     reader = FrameReader()
     assert reader.feed(b"xx" + EXAMPLE[:1]) == []
     assert len(reader.feed(EXAMPLE[1:])) == 1
+
+def test_mixed_telemetry_and_ack():
+    reader = FrameReader()
+    frames = reader.feed(EXAMPLE + ACK_EXAMPLE + EXAMPLE)
+    assert [type(f).__name__ for f in frames] == ["Telemetry", "Ack", "Telemetry"]
+    assert frames[1].command == "SET_RATE LOW"
