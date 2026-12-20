@@ -6,6 +6,11 @@ const float SAFE_ENTER_BATTERY = 20.0;
 const int SAFE_LED_PIN = LED_BUILTIN;
 const float SAFE_EXIT_BATTERY = 40.0;   // histéresis: entra <20, sale >40
 const int CMD_BUF_SIZE = 64;
+const bool DEBUG_SERIAL = true;     // true: texto + hex (Monitor). false: binario (Python)
+const uint8_t PROTO_VER = 1;
+const uint8_t TYPE_TELEMETRY = 0x01;
+const uint8_t TELEMETRY_LEN = 16;
+const int FRAME_MAX = 32;
 
 // NUEVO: modelo de energía (en % por segundo)
 const float SOLAR_CHARGE = 5.0;   // lo que carga el panel al sol
@@ -29,6 +34,7 @@ Mode mode = MODE_NOMINAL;
 char cmdBuf[CMD_BUF_SIZE];
 int cmdLen = 0;
 bool cmdOverflow = false;
+uint16_t seq = 0;
 
 void updatePhysics() {
   light = analogRead(LDR_PIN);
@@ -41,17 +47,78 @@ void updatePhysics() {
   battery = constrain(battery, 0.0, 100.0);
 }
 
+// CRC-16/CCITT-FALSE (ver docs/protocol.md, sección 2)
+uint16_t crc16(const uint8_t* data, int len) {
+  uint16_t crc = 0xFFFF;
+  for (int i = 0; i < len; i++) {
+    crc ^= (uint16_t)data[i] << 8;
+    for (int b = 0; b < 8; b++) {
+      if (crc & 0x8000) crc = (crc << 1) ^ 0x1021;
+      else              crc = crc << 1;
+    }
+  }
+  return crc;
+}
+
+// Escribe un número en el buffer en little-endian y avanza i
+void put8(uint8_t* buf, int& i, uint8_t v)   { buf[i++] = v; }
+void put16(uint8_t* buf, int& i, uint16_t v) { buf[i++] = v & 0xFF; buf[i++] = v >> 8; }
+void put32(uint8_t* buf, int& i, uint32_t v) {
+  put16(buf, i, v & 0xFFFF);
+  put16(buf, i, v >> 16);
+}
+
+int buildTelemetryFrame(uint8_t* buf) {
+  int i = 0;
+  put8(buf, i, 0xAA);
+  put8(buf, i, 0x55);
+  put8(buf, i, PROTO_VER);
+  put8(buf, i, TYPE_TELEMETRY);
+  put8(buf, i, TELEMETRY_LEN);
+  put16(buf, i, seq);
+  put32(buf, i, millis() / 1000);                     // uptime hasta tener RTC
+  put16(buf, i, light);
+  put16(buf, i, (uint16_t)(battery * 10 + 0.5));      // 72.5 % -> 725
+  put16(buf, i, 0);                                   // temp: hasta tener RTC
+  put8(buf, i, mode);
+  put8(buf, i, rate);
+  put8(buf, i, 0);                                    // servo: hasta tenerlo
+  put8(buf, i, inSun ? 0x01 : 0x00);                  // flags
+  uint16_t crc = crc16(&buf[2], i - 2);               // desde VER, sin el SYNC
+  put16(buf, i, crc);
+  return i;                                           // largo total (23)
+}
+
+void printHex(const uint8_t* buf, int len) {
+  Serial.print("HEX");
+  for (int i = 0; i < len; i++) {
+    Serial.print(' ');
+    if (buf[i] < 0x10) Serial.print('0');             // 0x5 -> "05"
+    Serial.print(buf[i], HEX);
+  }
+  Serial.println();
+}
+
 void sendReport() {
-  Serial.print("light ");
-  Serial.print(light);
-  Serial.print(" sun ");
-  Serial.print(inSun);
-  Serial.print(" mode ");
-  Serial.print(mode == MODE_SAFE ? "SAFE" : "NOMINAL");
-  Serial.print(" rate ");                // NUEVO
-  Serial.print(RATE_NAMES[rate]);        // NUEVO
-  Serial.print(" battery ");
-  Serial.println(battery, 1);
+  uint8_t frame[FRAME_MAX];
+  int len = buildTelemetryFrame(frame);
+  seq++;
+
+  if (DEBUG_SERIAL) {
+    Serial.print("light ");
+    Serial.print(light);
+    Serial.print(" sun ");
+    Serial.print(inSun);
+    Serial.print(" mode ");
+    Serial.print(mode == MODE_SAFE ? "SAFE" : "NOMINAL");
+    Serial.print(" rate ");
+    Serial.print(RATE_NAMES[rate]);
+    Serial.print(" battery ");
+    Serial.println(battery, 1);
+    printHex(frame, len);
+  } else {
+    Serial.write(frame, len);                         // binario puro
+  }
 }
 
 // NUEVO: único lugar donde se cambia el rate
