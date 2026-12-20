@@ -64,6 +64,22 @@
   .badge.critical { color: var(--critical); }
   .badge.warning { color: var(--warning); }
   .badge.neutral { color: var(--text-secondary); }
+  :root { --sun: #fbb315; --eclipse: #9887ef; --charge: #0aac23; --drain: #f18a59; }
+  @media (prefers-color-scheme: light) { :root { --eclipse: #6a4ce2; --sun: #c98a00; --drain: #d0632f; } }
+  .tile.sun     { border-color: var(--sun);     background: color-mix(in srgb, var(--sun) 10%, var(--surface-1)); }
+  .tile.eclipse { border-color: var(--eclipse); background: color-mix(in srgb, var(--eclipse) 10%, var(--surface-1)); }
+  .tile.sun .value { color: var(--sun); }
+  .tile.eclipse .value { color: var(--eclipse); }
+  .trend { font-weight: 600; }
+  .trend.up { color: var(--charge); }
+  .trend.down { color: var(--drain); }
+  .pending { color: var(--text-secondary); font-size: 12px; font-style: italic; }
+  .panel-gauge { display: flex; align-items: center; gap: 14px; }
+  .panel-gauge svg { width: 90px; height: 52px; flex: none; }
+  .clock { font-family: var(--mono); font-size: 13px; }
+  .clock b { font-size: 15px; }
+  .clock .muted { color: var(--text-secondary); font-size: 12px; }
+  #sun { font-size: 26px; white-space: nowrap; }
   .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
   .chart { position: relative; }
   .chart svg { display: block; width: 100%; height: 220px; }
@@ -112,6 +128,9 @@
 <header>
   <h1>🛰 Ground Station</h1>
   <span id="link" class="badge neutral">● connecting…</span>
+  <span class="clock" title="Satellite clock: uptime until the RTC (DS3231) is connected">
+    <span class="muted">SAT CLOCK</span> <b id="clock">--:--:--</b> <span class="muted" id="seq"></span>
+  </span>
   <span class="spacer"></span>
   <span id="error" role="alert"></span>
   <span class="label" style="color:var(--text-secondary)">Source</span>
@@ -128,11 +147,17 @@
       <h2>Battery</h2>
       <div class="value" id="battery">–</div>
       <div class="meter"><div id="battery-bar" style="width:0%"></div></div>
+      <div class="sub"><span id="trend" class="trend">&nbsp;</span></div>
+    </div>
+    <div class="card tile" id="sun-tile">
+      <h2>Illumination</h2>
+      <div class="value" id="sun">–</div>
+      <div class="sub">light sensor <b id="light">–</b> / 1023 · sun &gt; 500</div>
     </div>
     <div class="card tile">
       <h2>Mode</h2>
       <div id="mode" class="badge neutral">–</div>
-      <div class="sub" id="mode-sub">SAFE &lt; 20 % · exit &gt; 40 %</div>
+      <div class="sub">SAFE &lt; 20 % · exit &gt; 40 %</div>
     </div>
     <div class="card tile">
       <h2>Report rate</h2>
@@ -140,14 +165,22 @@
       <div class="sub" id="rate-sub">&nbsp;</div>
     </div>
     <div class="card tile">
-      <h2>Light sensor</h2>
-      <div class="value" id="light">–</div>
-      <div class="sub" id="sun">&nbsp;</div>
+      <h2>Solar panel angle</h2>
+      <div class="panel-gauge">
+        <svg viewBox="0 0 90 52" aria-hidden="true">
+          <path d="M5 47 A40 40 0 0 1 85 47" fill="none" stroke="var(--grid)" stroke-width="2"/>
+          <line x1="5" y1="47" x2="85" y2="47" stroke="var(--grid)" stroke-width="1"/>
+          <line id="panel-needle" x1="45" y1="47" x2="85" y2="47" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"/>
+          <circle cx="45" cy="47" r="3" fill="var(--accent)"/>
+        </svg>
+        <div class="value" id="servo">–</div>
+      </div>
+      <div class="sub pending">servo not connected yet (reports 0°)</div>
     </div>
     <div class="card tile">
-      <h2>Last frame</h2>
-      <div class="value" id="seq">–</div>
-      <div class="sub" id="uptime">&nbsp;</div>
+      <h2>Temperature</h2>
+      <div class="value" id="temp">–</div>
+      <div class="sub pending">DS3231 not connected yet (reports 0.0)</div>
     </div>
   </section>
 
@@ -197,7 +230,7 @@
   <section class="card">
     <h2>Recent frames</h2>
     <table>
-      <thead><tr><th>seq</th><th>uptime (s)</th><th>battery (%)</th><th>light</th><th>mode</th><th>rate</th><th>sun</th></tr></thead>
+      <thead><tr><th>seq</th><th>uptime (s)</th><th>battery (%)</th><th>light</th><th>temp (°C)</th><th>panel (°)</th><th>mode</th><th>rate</th><th>sun</th></tr></thead>
       <tbody id="frames"></tbody>
     </table>
   </section>
@@ -327,18 +360,41 @@ function setBadge(node, cls, text) {
   node.textContent = text;
 }
 
-function showLatest(t) {
+function formatClock(seconds) {
+  const h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60, sec = seconds % 60;
+  return [h, m, sec].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+function showTrend(prev, t) {
+  const node = $("trend");
+  if (!prev || t.timestamp <= prev.timestamp) { node.className = "trend"; node.textContent = "\u00a0"; return; }
+  const perSecond = (t.battery_pct - prev.battery_pct) / (t.timestamp - prev.timestamp);
+  if (perSecond > 0.01) { node.className = "trend up"; node.textContent = `▲ charging +${perSecond.toFixed(1)} %/s`; }
+  else if (perSecond < -0.01) { node.className = "trend down"; node.textContent = `▼ discharging ${perSecond.toFixed(1)} %/s`; }
+  else { node.className = "trend"; node.textContent = t.battery_pct >= 100 ? "■ full" : "■ steady"; }
+}
+
+function showLatest(t, prev) {
   $("battery").textContent = t.battery_pct.toFixed(1);
   $("battery").insertAdjacentHTML("beforeend", " <small>%</small>");
   $("battery-bar").style.width = t.battery_pct + "%";
+  showTrend(prev, t);
+  $("sun-tile").className = "card tile " + (t.in_sun ? "sun" : "eclipse");
+  $("sun").textContent = t.in_sun ? "☀ IN SUN" : "☾ ECLIPSE";
+  $("light").textContent = t.light;
   if (t.mode === 1) setBadge($("mode"), "critical", "⚠ SAFE");
   else setBadge($("mode"), "good", "✓ NOMINAL");
   $("rate").textContent = RATES[t.rate] ?? t.rate;
   $("rate-sub").textContent = PERIODS[t.rate] ?? "";
-  $("light").textContent = t.light;
-  $("sun").textContent = t.in_sun ? "☀ in sun" : "☾ eclipse";
-  $("seq").textContent = "#" + t.seq;
-  $("uptime").textContent = `uptime ${t.timestamp} s`;
+  const angle = Math.max(0, Math.min(180, t.servo));
+  const rad = Math.PI - angle * Math.PI / 180;
+  $("panel-needle").setAttribute("x2", (45 + 40 * Math.cos(rad)).toFixed(1));
+  $("panel-needle").setAttribute("y2", (47 - 40 * Math.sin(rad)).toFixed(1));
+  $("servo").textContent = t.servo + "°";
+  $("temp").textContent = t.temp_c.toFixed(1);
+  $("temp").insertAdjacentHTML("beforeend", " <small>°C</small>");
+  $("clock").textContent = formatClock(t.timestamp);
+  $("seq").textContent = "· frame #" + t.seq;
 }
 
 function renderAll() {
@@ -348,13 +404,13 @@ function renderAll() {
   body.textContent = "";
   for (const t of frames.slice(-8).reverse()) {
     const tr = document.createElement("tr");
-    for (const v of [t.seq, t.timestamp, t.battery_pct.toFixed(1), t.light,
+    for (const v of [t.seq, t.timestamp, t.battery_pct.toFixed(1), t.light, t.temp_c.toFixed(1), t.servo,
                      MODES[t.mode] ?? t.mode, RATES[t.rate] ?? t.rate, t.in_sun ? "yes" : "no"]) {
       const td = document.createElement("td"); td.textContent = v; tr.appendChild(td);
     }
     body.appendChild(tr);
   }
-  if (frames.length) showLatest(frames[frames.length - 1]);
+  if (frames.length) showLatest(frames[frames.length - 1], frames[frames.length - 2]);
 }
 
 function addFrame(t) {
