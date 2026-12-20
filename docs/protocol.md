@@ -1,6 +1,6 @@
 # Satellite ↔ Ground Station Protocol
 
-**Document version:** 1.0 (2026-12-20)
+**Document version:** 1.1 (2026-12-20)
 **Wire protocol version (`VER` byte):** 1
 
 This document is the contract between the satellite firmware (`firmware/sat_firmware`)
@@ -67,11 +67,14 @@ A frame whose CRC does not match is **discarded** by the receiver.
 |---|---|---|---|
 | `0x01` | TELEMETRY | satellite → ground | Defined (v1.0) |
 | `0x10` | COMMAND | ground → satellite | To be defined |
-| `0x11` | ACK | satellite → ground | To be defined |
-| `0x12` | NAK | satellite → ground | To be defined |
+| `0x11` | ACK | satellite → ground | Defined (v1.1) |
+| `0x12` | NAK | satellite → ground | Defined (v1.1) |
 
-Until binary commands are defined, commands are sent as text lines
+Uplink (ground → satellite): until binary commands are defined, commands are sent as text lines
 (`PING`, `SET_RATE HIGH|MEDIUM|LOW`, `FORCE_SAFE`, `CLEAR_SAFE`), terminated by `\n`.
+
+Downlink (satellite → ground): **everything is a binary frame** with SYNC and CRC
+(TELEMETRY, ACK, NAK). The satellite never sends free text on the link.
 
 ## 5. TELEMETRY payload (TYPE `0x01`, LEN = 16)
 
@@ -114,12 +117,53 @@ AA 55 01 01 10 01 00 2A 00 00 00 52 03 D5 02 00 00 00 00 00 01 D7 B0
 | `01` | flags: in sun |
 | `D7 B0` | CRC16 = `0xB0D7` |
 
-## 6. Versioning policy
+## 6. ACK and NAK payloads (TYPE `0x11` / `0x12`)
+
+Every command received by the satellite is answered with exactly one ACK or NAK frame.
+
+| TYPE | Payload (ASCII, LEN bytes, no terminator) | Example |
+|---|---|---|
+| `0x11` ACK | The accepted command, as received | `SET_RATE LOW`, `PING` |
+| `0x12` NAK | The rejection reason | `battery_low` |
+
+- The ACK echoes the command so the ground station can confirm the satellite understood *that* command.
+- `PING` has no special reply: it is answered with an ACK whose payload is `PING`.
+- Frame length is variable: 2 (SYNC) + 3 (VER, TYPE, LEN) + LEN + 2 (CRC). The receiver must use `LEN`, not a fixed size.
+
+NAK reasons: `unknown_command`, `too_long`, `bad_value`, `safe_mode`, `not_in_safe`, `battery_low`.
+
+### Examples
+
+ACK for `SET_RATE LOW` (LEN = 12, 19 bytes):
+
+```
+AA 55 01 11 0C 53 45 54 5F 52 41 54 45 20 4C 4F 57 E7 A3
+```
+
+NAK `battery_low` (LEN = 11, 18 bytes):
+
+```
+AA 55 01 12 0B 62 61 74 74 65 72 79 5F 6C 6F 77 75 59
+```
+
+### Design note: why ACK/NAK became binary frames
+
+In v1.0 the firmware answered commands with text lines (`ACK ...`, `NAK <reason>`) on the same
+serial link as the binary telemetry. The ground station's frame reader searches the byte stream
+for `AA 55` and treats everything else as noise, so **the replies were silently discarded** and
+the ground station could never know whether a command was accepted.
+
+v1.1 fixes this by putting every downlink message in the same framing: one format to parse,
+every reply protected by the CRC, and the rejection reason is still visible in the NAK payload.
+
+## 7. Versioning policy
 
 - **Document version** (`1.0`, `1.1`, …): any change to this document.
 - **Wire version** (`VER` byte): changes only when the bytes on the wire change.
   - Fix or clarification in the text, no byte changes: `1.0 → 1.1`, `VER` stays `1`.
   - New or changed field: `→ 2.0`, `VER = 2`. The ground station must keep accepting `VER = 1`.
+  - Defining a previously reserved frame type, with existing frames unchanged: minor version
+    (`1.0 → 1.1`), `VER` stays `1`. Older receivers drop it as an unknown TYPE (section 3, rule 4).
 - History is kept by Git; there is a single `protocol.md` (no copies per version).
 
 ## Changelog
@@ -127,3 +171,4 @@ AA 55 01 01 10 01 00 2A 00 00 00 52 03 D5 02 00 00 00 00 00 01 D7 B0
 | Version | Date | Change |
 |---|---|---|
 | 1.0 | 2026-12-20 | Initial version: frame format, CRC, TELEMETRY payload. |
+| 1.1 | 2026-12-20 | Define ACK (`0x11`) and NAK (`0x12`) frames with ASCII payload; all downlink traffic is framed. Fixes text replies being discarded by the ground frame reader. |
