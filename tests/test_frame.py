@@ -2,8 +2,15 @@ import pytest
 
 from ground.frame import FrameError, parse_telemetry
 
+from ground.crc import crc16
+
 # trama de ejemplo de docs/protocol.md
 EXAMPLE = bytes.fromhex("AA 55 01 01 10 01 00 2A 00 00 00 52 03 D5 02 00 00 00 00 00 01 D7 B0")
+
+def with_header(ver=1, frame_type=0x01):
+    """Arma una trama válida (con CRC correcto) cambiando VER o TYPE."""
+    body = bytes([ver, frame_type, 16]) + EXAMPLE[5:21]
+    return b"\xaa\x55" + body + crc16(body).to_bytes(2, "little")
 
 
 def test_parse_example_frame():
@@ -29,3 +36,19 @@ def test_bad_crc_is_rejected():
 def test_truncated_frame_is_rejected():
     with pytest.raises(FrameError):
         parse_telemetry(EXAMPLE[:15])  # solo llegaron 15 de 23 bytes
+
+def test_bad_sync_is_rejected():
+    broken = bytearray(EXAMPLE)
+    broken[0] = 0x00  # no empieza con AA 55
+    with pytest.raises(FrameError):
+        parse_telemetry(bytes(broken))
+
+
+def test_unknown_version_is_rejected():
+    with pytest.raises(FrameError):
+        parse_telemetry(with_header(ver=2))
+
+
+def test_unknown_type_is_rejected():
+    with pytest.raises(FrameError):
+        parse_telemetry(with_header(frame_type=0x99))
