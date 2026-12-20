@@ -7,17 +7,21 @@ const int SAFE_LED_PIN = LED_BUILTIN;
 const float SAFE_EXIT_BATTERY = 40.0;   // histéresis: entra <20, sale >40
 const int CMD_BUF_SIZE = 64;
 const bool DEBUG_SERIAL = false;     // true: texto + hex (Monitor). false: binario (Python)
+
+// Protocolo (docs/protocol.md v1.1)
 const uint8_t PROTO_VER = 1;
 const uint8_t TYPE_TELEMETRY = 0x01;
+const uint8_t TYPE_ACK = 0x11;          // NUEVO v1.1
+const uint8_t TYPE_NAK = 0x12;          // NUEVO v1.1
 const uint8_t TELEMETRY_LEN = 16;
-const int FRAME_MAX = 32;
+const int FRAME_MAX = 2 + 3 + CMD_BUF_SIZE + 2;   // NUEVO: entra el ACK del comando más largo
 
-// NUEVO: modelo de energía (en % por segundo)
+// Modelo de energía (en % por segundo)
 const float SOLAR_CHARGE = 5.0;   // lo que carga el panel al sol
 const float BASE_DRAIN = 1.0;     // consumo fijo (la placa encendida)
 const float TX_COST = 2.0;        // % que cuesta cada transmisión
 
-// NUEVO: niveles de frecuencia de envío
+// Niveles de frecuencia de envío
 enum RateLevel { RATE_HIGH, RATE_MEDIUM, RATE_LOW };
 const unsigned long RATE_PERIOD_MS[] = { 1000, 2000, 5000 };
 const char* RATE_NAMES[] = { "HIGH", "MEDIUM", "LOW" };
@@ -26,7 +30,7 @@ const char* RATE_NAMES[] = { "HIGH", "MEDIUM", "LOW" };
 float battery = 80.0;
 int light = 0;
 bool inSun = false;
-RateLevel rate = RATE_MEDIUM;       // NUEVO: reemplaza a reportPeriodMs
+RateLevel rate = RATE_MEDIUM;
 unsigned long lastPhysics = 0;
 unsigned long lastReport = 0;
 enum Mode { MODE_NOMINAL, MODE_SAFE };
@@ -39,7 +43,7 @@ uint16_t seq = 0;
 void updatePhysics() {
   light = analogRead(LDR_PIN);
   inSun = light > SUN_THRESHOLD;
-  // NUEVO: el consumo depende de cuánto transmitimos
+  // el consumo depende de cuánto transmitimos
   float txPerSecond = 1000.0 / RATE_PERIOD_MS[rate];
   float consumption = BASE_DRAIN + TX_COST * txPerSecond;
   float solar = inSun ? SOLAR_CHARGE : 0.0;
@@ -68,25 +72,20 @@ void put32(uint8_t* buf, int& i, uint32_t v) {
   put16(buf, i, v >> 16);
 }
 
-int buildTelemetryFrame(uint8_t* buf) {
+// NUEVO: arma una trama de cualquier tipo (SYNC, VER, TYPE, LEN, payload, CRC)
+int buildFrame(uint8_t* buf, uint8_t type, const uint8_t* payload, uint8_t len) {
   int i = 0;
   put8(buf, i, 0xAA);
   put8(buf, i, 0x55);
   put8(buf, i, PROTO_VER);
-  put8(buf, i, TYPE_TELEMETRY);
-  put8(buf, i, TELEMETRY_LEN);
-  put16(buf, i, seq);
-  put32(buf, i, millis() / 1000);                     // uptime hasta tener RTC
-  put16(buf, i, light);
-  put16(buf, i, (uint16_t)(battery * 10 + 0.5));      // 72.5 % -> 725
-  put16(buf, i, 0);                                   // temp: hasta tener RTC
-  put8(buf, i, mode);
-  put8(buf, i, rate);
-  put8(buf, i, 0);                                    // servo: hasta tenerlo
-  put8(buf, i, inSun ? 0x01 : 0x00);                  // flags
+  put8(buf, i, type);
+  put8(buf, i, len);
+  for (int k = 0; k < len; k++) {
+    put8(buf, i, payload[k]);
+  }
   uint16_t crc = crc16(&buf[2], i - 2);               // desde VER, sin el SYNC
   put16(buf, i, crc);
-  return i;                                           // largo total (23)
+  return i;                                           // largo total: 7 + len
 }
 
 void printHex(const uint8_t* buf, int len) {
@@ -99,10 +98,52 @@ void printHex(const uint8_t* buf, int len) {
   Serial.println();
 }
 
-void sendReport() {
+// NUEVO: único lugar que manda bytes al enlace
+void sendFrame(uint8_t type, const uint8_t* payload, uint8_t len) {
   uint8_t frame[FRAME_MAX];
-  int len = buildTelemetryFrame(frame);
-  seq++;
+  int n = buildFrame(frame, type, payload, len);
+  if (DEBUG_SERIAL) {
+    printHex(frame, n);
+  } else {
+    Serial.write(frame, n);                           // binario puro
+  }
+}
+
+// NUEVO: ACK lleva el comando aceptado; NAK lleva el motivo (protocol.md sección 6)
+void sendAck(const char* cmd) {
+  if (DEBUG_SERIAL) {
+    Serial.print("ACK ");
+    Serial.println(cmd);
+  }
+  sendFrame(TYPE_ACK, (const uint8_t*)cmd, strlen(cmd));
+}
+
+void sendNak(const char* reason) {
+  if (DEBUG_SERIAL) {
+    Serial.print("NAK ");
+    Serial.println(reason);
+  }
+  sendFrame(TYPE_NAK, (const uint8_t*)reason, strlen(reason));
+}
+
+// CAMBIO: ahora solo arma los 16 bytes del payload; el encuadre lo hace buildFrame
+int buildTelemetryPayload(uint8_t* p) {
+  int i = 0;
+  put16(p, i, seq);
+  put32(p, i, millis() / 1000);                       // uptime hasta tener RTC
+  put16(p, i, light);
+  put16(p, i, (uint16_t)(battery * 10 + 0.5));        // 72.5 % -> 725
+  put16(p, i, 0);                                     // temp: hasta tener RTC
+  put8(p, i, mode);
+  put8(p, i, rate);
+  put8(p, i, 0);                                      // servo: hasta tenerlo
+  put8(p, i, inSun ? 0x01 : 0x00);                    // flags
+  return i;                                           // 16
+}
+
+void sendReport() {
+  uint8_t payload[TELEMETRY_LEN];
+  buildTelemetryPayload(payload);
 
   if (DEBUG_SERIAL) {
     Serial.print("light ");
@@ -115,27 +156,30 @@ void sendReport() {
     Serial.print(RATE_NAMES[rate]);
     Serial.print(" battery ");
     Serial.println(battery, 1);
-    printHex(frame, len);
-  } else {
-    Serial.write(frame, len);                         // binario puro
   }
+  sendFrame(TYPE_TELEMETRY, payload, TELEMETRY_LEN);
+  seq++;
 }
 
-// NUEVO: único lugar donde se cambia el rate
+// Único lugar donde se cambia el rate
 void setRate(RateLevel newRate) {
   if (newRate == rate) return;
   rate = newRate;
-  Serial.print("EVENT rate ");
-  Serial.println(RATE_NAMES[rate]);
+  if (DEBUG_SERIAL) {                    // CAMBIO: en binario no se manda texto
+    Serial.print("EVENT rate ");
+    Serial.println(RATE_NAMES[rate]);
+  }
 }
 
 void enterSafeMode(const char* reason) {
   if (mode == MODE_SAFE) return;
   mode = MODE_SAFE;
   digitalWrite(SAFE_LED_PIN, HIGH);
-  setRate(RATE_LOW);                     // NUEVO: antes era reportPeriodMs = 5000
-  Serial.print("EVENT enter SAFE: ");
-  Serial.println(reason);
+  setRate(RATE_LOW);
+  if (DEBUG_SERIAL) {                    // CAMBIO: en binario no se manda texto
+    Serial.print("EVENT enter SAFE: ");
+    Serial.println(reason);
+  }
 }
 
 void checkModes() {
@@ -144,45 +188,47 @@ void checkModes() {
   }
 }
 
-void handleClearSafe() {
+void handleClearSafe(const char* cmd) {
   if (mode != MODE_SAFE) {
-    Serial.println("NAK CLEAR_SAFE not_in_safe");
+    sendNak("not_in_safe");
   } else if (battery <= SAFE_EXIT_BATTERY) {
-    Serial.println("NAK CLEAR_SAFE battery_low");
+    sendNak("battery_low");
   } else {
     mode = MODE_NOMINAL;
     digitalWrite(SAFE_LED_PIN, LOW);
-    Serial.println("ACK CLEAR_SAFE");     // el rate queda en LOW
+    sendAck(cmd);                        // el rate queda en LOW
   }
 }
 
-void handleSetRate(const char* arg) {
+// CAMBIO: recibe el comando entero para poder devolverlo en el ACK
+void handleSetRate(const char* cmd) {
+  const char* arg = cmd + 9;             // lo que viene después de "SET_RATE "
   int found = -1;
   for (int i = 0; i < 3; i++) {
     if (strcmp(arg, RATE_NAMES[i]) == 0) found = i;
   }
   if (found < 0) {
-    Serial.println("NAK SET_RATE bad_value");
+    sendNak("bad_value");
   } else if (mode == MODE_SAFE && found != RATE_LOW) {
-    Serial.println("NAK SET_RATE safe_mode");
+    sendNak("safe_mode");
   } else {
     setRate((RateLevel)found);
-    Serial.println("ACK SET_RATE");
+    sendAck(cmd);
   }
 }
 
 void handleCommand(const char* cmd) {
   if (strcmp(cmd, "PING") == 0) {
-    Serial.println("ACK PING");
+    sendAck(cmd);
   } else if (strcmp(cmd, "FORCE_SAFE") == 0) {
     enterSafeMode("command");
-    Serial.println("ACK FORCE_SAFE");
+    sendAck(cmd);
   } else if (strcmp(cmd, "CLEAR_SAFE") == 0) {
-    handleClearSafe();
+    handleClearSafe(cmd);
   } else if (strncmp(cmd, "SET_RATE ", 9) == 0) {
-    handleSetRate(cmd + 9);               // lo que viene después de "SET_RATE "
+    handleSetRate(cmd);
   } else {
-    Serial.println("NAK ? unknown_command");
+    sendNak("unknown_command");
   }
 }
 
@@ -193,7 +239,7 @@ void readCommands() {
     if (c == '\n') {
       cmdBuf[cmdLen] = '\0';              // cerrar el string
       if (cmdOverflow) {
-        Serial.println("NAK ? too_long");
+        sendNak("too_long");
       } else if (cmdLen > 0) {
         handleCommand(cmdBuf);
       }
@@ -210,7 +256,9 @@ void readCommands() {
 void setup() {
   Serial.begin(115200);
   pinMode(SAFE_LED_PIN, OUTPUT);
-  Serial.println("sat_firmware boot");
+  if (DEBUG_SERIAL) {                     // CAMBIO: en binario no se manda texto
+    Serial.println("sat_firmware boot");
+  }
 }
 
 void loop() {
@@ -221,7 +269,7 @@ void loop() {
     updatePhysics();
     checkModes();
   }
-  if (now - lastReport >= RATE_PERIOD_MS[rate]) {   // NUEVO
+  if (now - lastReport >= RATE_PERIOD_MS[rate]) {
     lastReport = now;
     sendReport();
   }
