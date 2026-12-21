@@ -1,3 +1,8 @@
+// Librerías: RTClib (Adafruit, necesita Adafruit BusIO) y Servo (viene con el IDE)
+#include <Wire.h>
+#include <RTClib.h>
+#include <Servo.h>
+
 // --- Configuración ---
 const int LDR_PIN = A0;
 const int SUN_THRESHOLD = 500;
@@ -8,16 +13,39 @@ const float SAFE_EXIT_BATTERY = 40.0;   // histéresis: entra <20, sale >40
 const int CMD_BUF_SIZE = 64;
 const bool DEBUG_SERIAL = false;     // true: texto + hex (Monitor). false: binario (Python)
 
-// Protocolo (docs/protocol.md v1.1)
+// Protocolo (docs/protocol.md v1.2)
 const uint8_t PROTO_VER = 1;
 const uint8_t TYPE_TELEMETRY = 0x01;
-const uint8_t TYPE_ACK = 0x11;          // NUEVO v1.1
-const uint8_t TYPE_NAK = 0x12;          // NUEVO v1.1
+const uint8_t TYPE_ACK = 0x11;
+const uint8_t TYPE_NAK = 0x12;
 const uint8_t TELEMETRY_LEN = 16;
-const int FRAME_MAX = 2 + 3 + CMD_BUF_SIZE + 2;   // NUEVO: entra el ACK del comando más largo
+const int FRAME_MAX = 2 + 3 + CMD_BUF_SIZE + 2;   // entra el ACK del comando más largo
+
+// NUEVO v1.2: bits del campo flags
+const uint8_t FLAG_IN_SUN = 0x01;
+const uint8_t FLAG_RTC_OK = 0x02;       // timestamp en UTC y temperatura válida
+const uint8_t FLAG_PANEL_AUTO = 0x04;
+
+// NUEVO: RTC DS3231 (I2C: SDA 20, SCL 21)
+const uint8_t RTC_ADDRESS = 0x68;
+const float SAFE_ENTER_TEMP = 45.0;     // histéresis: entra >=45, sale <40
+const float SAFE_EXIT_TEMP = 40.0;
+
+// NUEVO: LEDs de frecuencia (comparten una resistencia: nunca dos prendidos a la vez)
+// Orden HIGH, MEDIUM, LOW: verde (7), amarillo (6), rojo (5). SAFE fuerza LOW: rojo
+const int RATE_LED_PINS[] = { 7, 6, 5 };
+const unsigned long LED_FLASH_MS = 200;    // cuánto dura cada destello
+
+// NUEVO: panel solar (servo)
+const int SERVO_PIN = 9;
+const int PANEL_MIN = 10;               // lejos de los topes mecánicos (0 y 180)
+const int PANEL_MAX = 170;
+const int PANEL_SUN_ANGLE = 90;         // AUTO al sol: de frente
+const int PANEL_STOWED_ANGLE = 10;      // AUTO en eclipse: plegado
+const unsigned long PANEL_STEP_MS = 20; // 1 grado cada 20 ms
 
 // Modelo de energía (en % por segundo)
-const float SOLAR_CHARGE = 5.0;   // lo que carga el panel al sol
+const float SOLAR_CHARGE = 5.0;   // lo que carga el panel de frente al sol
 const float BASE_DRAIN = 1.0;     // consumo fijo (la placa encendida)
 const float TX_COST = 2.0;        // % que cuesta cada transmisión
 
@@ -39,6 +67,45 @@ char cmdBuf[CMD_BUF_SIZE];
 int cmdLen = 0;
 bool cmdOverflow = false;
 uint16_t seq = 0;
+RTC_DS3231 rtc;
+bool rtcOk = false;
+uint32_t timestamp = 0;                 // UTC si rtcOk; si no, segundos desde el arranque
+float temperature = 0.0;
+Servo panelServo;
+bool panelAuto = true;
+int panelAngle = PANEL_SUN_ANGLE;       // dónde está ahora
+int panelTarget = PANEL_SUN_ANGLE;      // a dónde tiene que ir
+unsigned long lastPanelStep = 0;
+bool ledOn = false;
+unsigned long ledOnSince = 0;
+
+// NUEVO: lee hora y temperatura. Si el RTC no responde, el satélite sigue con millis()
+void readRtc() {
+  Wire.beginTransmission(RTC_ADDRESS);
+  bool present = Wire.endTransmission() == 0;      // 0 = alguien contestó en 0x68
+  rtcOk = present && !rtc.lostPower();
+  if (rtcOk) {
+    timestamp = rtc.now().unixtime();              // segundos desde 1970, UTC
+    temperature = rtc.getTemperature();
+  } else {
+    timestamp = millis() / 1000;
+    temperature = 0.0;
+  }
+}
+
+// NUEVO: en AUTO decide el ángulo según haya sol o no
+void updatePanelTarget() {
+  if (panelAuto) {
+    panelTarget = inSun ? PANEL_SUN_ANGLE : PANEL_STOWED_ANGLE;
+  }
+}
+
+// NUEVO: acerca el panel 1 grado al objetivo, sin bloquear
+void stepPanel() {
+  if (panelAngle == panelTarget) return;
+  panelAngle += (panelTarget > panelAngle) ? 1 : -1;
+  panelServo.write(panelAngle);
+}
 
 void updatePhysics() {
   light = analogRead(LDR_PIN);
@@ -46,7 +113,8 @@ void updatePhysics() {
   // el consumo depende de cuánto transmitimos
   float txPerSecond = 1000.0 / RATE_PERIOD_MS[rate];
   float consumption = BASE_DRAIN + TX_COST * txPerSecond;
-  float solar = inSun ? SOLAR_CHARGE : 0.0;
+  // el panel rinde el 100 % de frente (90 grados) y casi nada plegado
+  float solar = inSun ? SOLAR_CHARGE * sin(radians(panelAngle)) : 0.0;
   battery += solar - consumption;
   battery = constrain(battery, 0.0, 100.0);
 }
@@ -72,7 +140,7 @@ void put32(uint8_t* buf, int& i, uint32_t v) {
   put16(buf, i, v >> 16);
 }
 
-// NUEVO: arma una trama de cualquier tipo (SYNC, VER, TYPE, LEN, payload, CRC)
+// arma una trama de cualquier tipo (SYNC, VER, TYPE, LEN, payload, CRC)
 int buildFrame(uint8_t* buf, uint8_t type, const uint8_t* payload, uint8_t len) {
   int i = 0;
   put8(buf, i, 0xAA);
@@ -98,7 +166,7 @@ void printHex(const uint8_t* buf, int len) {
   Serial.println();
 }
 
-// NUEVO: único lugar que manda bytes al enlace
+// único lugar que manda bytes al enlace
 void sendFrame(uint8_t type, const uint8_t* payload, uint8_t len) {
   uint8_t frame[FRAME_MAX];
   int n = buildFrame(frame, type, payload, len);
@@ -109,7 +177,7 @@ void sendFrame(uint8_t type, const uint8_t* payload, uint8_t len) {
   }
 }
 
-// NUEVO: ACK lleva el comando aceptado; NAK lleva el motivo (protocol.md sección 6)
+// ACK lleva el comando aceptado; NAK lleva el motivo (protocol.md sección 6)
 void sendAck(const char* cmd) {
   if (DEBUG_SERIAL) {
     Serial.print("ACK ");
@@ -126,19 +194,36 @@ void sendNak(const char* reason) {
   sendFrame(TYPE_NAK, (const uint8_t*)reason, strlen(reason));
 }
 
-// CAMBIO: ahora solo arma los 16 bytes del payload; el encuadre lo hace buildFrame
+// ahora solo arma los 16 bytes del payload; el encuadre lo hace buildFrame
 int buildTelemetryPayload(uint8_t* p) {
   int i = 0;
   put16(p, i, seq);
-  put32(p, i, millis() / 1000);                       // uptime hasta tener RTC
+  put32(p, i, timestamp);                             // UTC, o uptime si no hay RTC
   put16(p, i, light);
   put16(p, i, (uint16_t)(battery * 10 + 0.5));        // 72.5 % -> 725
-  put16(p, i, 0);                                     // temp: hasta tener RTC
+  put16(p, i, (int16_t)round(temperature * 10));      // 30.75 -> 308
   put8(p, i, mode);
   put8(p, i, rate);
-  put8(p, i, 0);                                      // servo: hasta tenerlo
-  put8(p, i, inSun ? 0x01 : 0x00);                    // flags
+  put8(p, i, panelAngle);
+  uint8_t flags = 0;
+  if (inSun)     flags |= FLAG_IN_SUN;
+  if (rtcOk)     flags |= FLAG_RTC_OK;
+  if (panelAuto) flags |= FLAG_PANEL_AUTO;
+  put8(p, i, flags);
   return i;                                           // 16
+}
+
+// NUEVO: un destello por cada telemetría enviada, con el color del nivel actual
+void rateLedsOff() {
+  for (int i = 0; i < 3; i++) digitalWrite(RATE_LED_PINS[i], LOW);
+  ledOn = false;
+}
+
+void flashRateLed() {
+  rateLedsOff();                                      // nunca dos prendidos: comparten resistencia
+  digitalWrite(RATE_LED_PINS[rate], HIGH);
+  ledOn = true;
+  ledOnSince = millis();
 }
 
 void sendReport() {
@@ -146,18 +231,25 @@ void sendReport() {
   buildTelemetryPayload(payload);
 
   if (DEBUG_SERIAL) {
-    Serial.print("light ");
-    Serial.print(light);
-    Serial.print(" sun ");
-    Serial.print(inSun);
-    Serial.print(" mode ");
+    Serial.print("bat=");
+    Serial.print(battery, 1);
+    Serial.print("% | mode=");
     Serial.print(mode == MODE_SAFE ? "SAFE" : "NOMINAL");
-    Serial.print(" rate ");
+    Serial.print(" | rate=");
     Serial.print(RATE_NAMES[rate]);
-    Serial.print(" battery ");
-    Serial.println(battery, 1);
+    Serial.print(" | light=");
+    Serial.print(light);
+    Serial.print(inSun ? " SUN" : " ECLIPSE");
+    Serial.print(" | temp=");
+    Serial.print(temperature, 2);
+    Serial.print(" | panel=");
+    Serial.print(panelAngle);
+    Serial.print(panelAuto ? " AUTO" : " MANUAL");
+    Serial.print(rtcOk ? " | utc=" : " | uptime=");
+    Serial.println(timestamp);
   }
   sendFrame(TYPE_TELEMETRY, payload, TELEMETRY_LEN);
+  flashRateLed();
   seq++;
 }
 
@@ -165,7 +257,7 @@ void sendReport() {
 void setRate(RateLevel newRate) {
   if (newRate == rate) return;
   rate = newRate;
-  if (DEBUG_SERIAL) {                    // CAMBIO: en binario no se manda texto
+  if (DEBUG_SERIAL) {                    // en binario no se manda texto
     Serial.print("EVENT rate ");
     Serial.println(RATE_NAMES[rate]);
   }
@@ -176,7 +268,8 @@ void enterSafeMode(const char* reason) {
   mode = MODE_SAFE;
   digitalWrite(SAFE_LED_PIN, HIGH);
   setRate(RATE_LOW);
-  if (DEBUG_SERIAL) {                    // CAMBIO: en binario no se manda texto
+  panelAuto = true;                      // NUEVO: en SAFE manda el satélite, para poder cargar
+  if (DEBUG_SERIAL) {                    // en binario no se manda texto
     Serial.print("EVENT enter SAFE: ");
     Serial.println(reason);
   }
@@ -186,6 +279,9 @@ void checkModes() {
   if (mode == MODE_NOMINAL && battery < SAFE_ENTER_BATTERY) {
     enterSafeMode("low battery");
   }
+  if (mode == MODE_NOMINAL && rtcOk && temperature >= SAFE_ENTER_TEMP) {
+    enterSafeMode("high temperature");
+  }
 }
 
 void handleClearSafe(const char* cmd) {
@@ -193,6 +289,8 @@ void handleClearSafe(const char* cmd) {
     sendNak("not_in_safe");
   } else if (battery <= SAFE_EXIT_BATTERY) {
     sendNak("battery_low");
+  } else if (rtcOk && temperature >= SAFE_EXIT_TEMP) {
+    sendNak("too_hot");
   } else {
     mode = MODE_NOMINAL;
     digitalWrite(SAFE_LED_PIN, LOW);
@@ -200,7 +298,7 @@ void handleClearSafe(const char* cmd) {
   }
 }
 
-// CAMBIO: recibe el comando entero para poder devolverlo en el ACK
+// recibe el comando entero para poder devolverlo en el ACK
 void handleSetRate(const char* cmd) {
   const char* arg = cmd + 9;             // lo que viene después de "SET_RATE "
   int found = -1;
@@ -217,6 +315,23 @@ void handleSetRate(const char* cmd) {
   }
 }
 
+// NUEVO: SET_PANEL_ANGLE x, con x entre PANEL_MIN y PANEL_MAX
+void handleSetPanelAngle(const char* cmd) {
+  const char* arg = cmd + 16;            // lo que viene después de "SET_PANEL_ANGLE "
+  char* end;
+  long angle = strtol(arg, &end, 10);    // end queda donde dejó de haber números
+  bool isNumber = isdigit(arg[0]) && *end == '\0';
+  if (!isNumber || angle < PANEL_MIN || angle > PANEL_MAX) {
+    sendNak("bad_value");
+  } else if (mode == MODE_SAFE) {
+    sendNak("safe_mode");
+  } else {
+    panelAuto = false;
+    panelTarget = angle;
+    sendAck(cmd);
+  }
+}
+
 void handleCommand(const char* cmd) {
   if (strcmp(cmd, "PING") == 0) {
     sendAck(cmd);
@@ -227,6 +342,12 @@ void handleCommand(const char* cmd) {
     handleClearSafe(cmd);
   } else if (strncmp(cmd, "SET_RATE ", 9) == 0) {
     handleSetRate(cmd);
+  } else if (strcmp(cmd, "SET_PANEL AUTO") == 0) {
+    panelAuto = true;
+    updatePanelTarget();
+    sendAck(cmd);
+  } else if (strncmp(cmd, "SET_PANEL_ANGLE ", 16) == 0) {
+    handleSetPanelAngle(cmd);
   } else {
     sendNak("unknown_command");
   }
@@ -256,7 +377,13 @@ void readCommands() {
 void setup() {
   Serial.begin(115200);
   pinMode(SAFE_LED_PIN, OUTPUT);
-  if (DEBUG_SERIAL) {                     // CAMBIO: en binario no se manda texto
+  for (int i = 0; i < 3; i++) pinMode(RATE_LED_PINS[i], OUTPUT);
+  panelServo.write(panelAngle);
+  panelServo.attach(SERVO_PIN);
+  rtc.begin();
+  Wire.setWireTimeout(3000, true);        // si el bus I2C se traba, seguir en 3 ms en vez de colgarse
+  readRtc();
+  if (DEBUG_SERIAL) {                     // en binario no se manda texto
     Serial.println("sat_firmware boot");
   }
 }
@@ -266,8 +393,17 @@ void loop() {
   unsigned long now = millis();
   if (now - lastPhysics >= PHYSICS_MS) {
     lastPhysics = now;
+    readRtc();
     updatePhysics();
     checkModes();
+    updatePanelTarget();
+  }
+  if (ledOn && now - ledOnSince >= LED_FLASH_MS) {
+    rateLedsOff();
+  }
+  if (now - lastPanelStep >= PANEL_STEP_MS) {
+    lastPanelStep = now;
+    stepPanel();
   }
   if (now - lastReport >= RATE_PERIOD_MS[rate]) {
     lastReport = now;
