@@ -132,6 +132,6 @@ async def telemetry_ws(ws: WebSocket):
             if latest is not None and latest is not last_sent:
                 await ws.send_json(asdict(latest))
                 last_sent = latest
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.05)  # revisar seguido, para que el panel web parpadee junto con la placa
     except WebSocketDisconnect:
         pass

@@ -7,35 +7,21 @@
 <style>
   :root {
     color-scheme: dark;
-    --bg:            #111111;
-    --surface-1:     #191919;
-    --surface-2:     #222222;
-    --border:        #2e2e2e;
-    --grid:          #2e2e2e;
-    --text-primary:  #efefef;
-    --text-secondary:#9c9c9c;
-    --series-1:      #338ced;   /* battery */
-    --series-2:      #e76624;   /* light */
-    --good:          #0aac23;
-    --warning:       #fbb315;
-    --critical:      #dc3c3d;
-    --accent:        #338ced;
+    --bg:            #0b1020;
+    --surface-1:     #141b2e;
+    --surface-2:     #1d2640;
+    --border:        #2a3553;
+    --grid:          #253050;
+    --text-primary:  #eef2fb;
+    --text-secondary:#9ba8c6;
+    --series-1:      #4aa3ff;   /* battery */
+    --series-2:      #ff8a4c;   /* light */
+    --good:          #35d07f;
+    --warning:       #ffc542;
+    --critical:      #ff5c5c;
+    --accent:        #2f7fe6;
+    --sun: #ffc542; --eclipse: #a99bff; --charge: #35d07f; --drain: #ff9b6a;
     --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
-  }
-  @media (prefers-color-scheme: light) {
-    :root {
-      color-scheme: light;
-      --bg:            #f4f4f4;
-      --surface-1:     #ffffff;
-      --surface-2:     #f4f4f4;
-      --border:        #e2e2e2;
-      --grid:          #ececec;
-      --text-primary:  #191919;
-      --text-secondary:#666666;
-      --series-1:      #257de0;
-      --series-2:      #f47230;
-      --accent:        #257de0;
-    }
   }
   * { box-sizing: border-box; }
   body {
@@ -48,11 +34,60 @@
   }
   header h1 { font-size: 16px; margin: 0; font-weight: 600; letter-spacing: .02em; }
   header .spacer { flex: 1; }
-  main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; display: grid; gap: 16px; }
+  main { max-width: 1640px; margin: 0 auto; padding: 16px 24px 40px; display: grid; gap: 16px;
+         grid-template-columns: minmax(340px, 430px) minmax(0, 1fr); align-items: start; }
+  .data { display: grid; gap: 16px; min-width: 0; }
+  .data > * { min-width: 0; }
+
+  /* ---- escena del satélite ---- */
+  .scene { position: sticky; top: 16px; height: min(calc(100vh - 100px), 760px); min-height: 520px;
+           overflow: hidden; border-radius: 14px; border: 1px solid var(--border);
+           background: linear-gradient(#050814, #0a1330 70%, #10245a); }
+  .scene > svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  .scene::after { content: ""; position: absolute; inset: auto 0 0; height: 190px; pointer-events: none;
+                  background: linear-gradient(transparent, rgba(4, 9, 26, .82) 60%); }
+  .scene-top, .scene-bottom { z-index: 1; position: absolute; left: 16px; right: 16px; display: flex;
+           justify-content: space-between; align-items: center; gap: 12px; }
+  .scene-top { top: 14px; font-weight: 600; }
+  .scene-bottom { bottom: 14px; align-items: flex-end; }
+  .scene-angle { font-size: 40px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+  .scene small { display: block; font-size: 13px; font-weight: 400; color: #cbd6f2; margin-top: 4px; }
+  .lights { display: grid; gap: 4px; font-size: 13px; color: #cbd6f2; }
+  .lights div { display: flex; align-items: center; gap: 8px; opacity: .75; }
+  .lights div.active { opacity: 1; font-weight: 600; color: #fff; }
+  .lights i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+  #sat-sun, #sat-night, .glare { transition: opacity 1.2s; }
+  #sat-night { opacity: 0; }
+  .in-eclipse #sat-sun { opacity: 0; }
+  .in-eclipse #sat-night { opacity: .5; }
+  .no-signal #sat { opacity: .35; }
+  .led-glow { opacity: 0; }
+  .led.on .led-core { fill: var(--c); }
+  .led.on .led-glow { opacity: 1; }
+  .led-core { fill: #2b3148; }
+  .wave { fill: none; stroke: #8fd0ff; stroke-width: 2.5; stroke-linecap: round; opacity: 0; }
+  .tx .wave { animation: wave .9s ease-out; }
+  .tx .wave:nth-child(2) { animation-delay: .12s; }
+  .tx .wave:nth-child(3) { animation-delay: .24s; }
+  @keyframes wave { 0% { opacity: 0; } 25% { opacity: 1; } 100% { opacity: 0; } }
+  #sat { animation: float 9s ease-in-out infinite; transform-origin: 200px 300px; }
+  @keyframes float { 0%, 100% { transform: translateY(-7px) rotate(-1.5deg); } 50% { transform: translateY(7px) rotate(1.5deg); } }
+  #stars { animation: drift 160s linear infinite; }
+  @keyframes drift { to { transform: translateX(-800px); } }
+  #earth-spin { animation: spin 300s linear infinite; transform-origin: 200px 1040px; }
+  @keyframes spin { to { transform: rotate(-360deg); } }
+  @media (max-width: 960px) {
+    main { grid-template-columns: minmax(0, 1fr); padding: 12px 16px 32px; }
+    header { padding: 12px 16px; }
+    .scene { position: relative; top: 0; height: 500px; min-height: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #sat, #stars, #earth-spin, .tx .wave { animation: none; }
+  }
   .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
   .card h2 { margin: 0 0 12px; font-size: 12px; font-weight: 600; text-transform: uppercase;
              letter-spacing: .08em; color: var(--text-secondary); }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
   .tile .value { font-size: 32px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
   .tile .value small { font-size: 16px; color: var(--text-secondary); font-weight: 500; }
   .tile .sub { color: var(--text-secondary); margin-top: 6px; font-size: 13px; }
@@ -64,8 +99,6 @@
   .badge.critical { color: var(--critical); }
   .badge.warning { color: var(--warning); }
   .badge.neutral { color: var(--text-secondary); }
-  :root { --sun: #fbb315; --eclipse: #9887ef; --charge: #0aac23; --drain: #f18a59; }
-  @media (prefers-color-scheme: light) { :root { --eclipse: #6a4ce2; --sun: #c98a00; --drain: #d0632f; } }
   .tile.sun     { border-color: var(--sun);     background: color-mix(in srgb, var(--sun) 10%, var(--surface-1)); }
   .tile.eclipse { border-color: var(--eclipse); background: color-mix(in srgb, var(--eclipse) 10%, var(--surface-1)); }
   .tile.sun .value { color: var(--sun); }
@@ -73,13 +106,12 @@
   .trend { font-weight: 600; }
   .trend.up { color: var(--charge); }
   .trend.down { color: var(--drain); }
-  .panel-gauge { display: flex; align-items: center; gap: 14px; }
-  .panel-gauge svg { width: 90px; height: 52px; flex: none; }
+  .table-wrap { overflow-x: auto; }
   .clock { font-family: var(--mono); font-size: 13px; }
   .clock b { font-size: 15px; }
   .clock .muted { color: var(--text-secondary); font-size: 12px; }
   #sun { font-size: 26px; white-space: nowrap; }
-  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; }
   .chart { position: relative; }
   .chart svg { display: block; width: 100%; height: 220px; }
   .chart .axis text { fill: var(--text-secondary); font-size: 11px; font-family: var(--mono); }
@@ -103,7 +135,7 @@
   .seg button { border: 0; border-radius: 0; background: transparent; color: var(--text-secondary); }
   .seg button.active { background: var(--accent); color: #fff; }
   .commands { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .commands .group { display: flex; gap: 6px; align-items: center; padding-right: 10px; margin-right: 2px;
+  .commands .group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding-right: 10px; margin-right: 2px;
                      border-right: 1px solid var(--border); }
   .commands .group:last-child { border-right: 0; }
   .commands .label { color: var(--text-secondary); font-size: 12px; margin-right: 2px; }
@@ -121,6 +153,11 @@
   .stats { display: flex; gap: 20px; flex-wrap: wrap; color: var(--text-secondary); font-size: 13px; }
   .stats b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
   #error { color: var(--critical); font-size: 13px; }
+  @media (max-width: 960px) {
+    .tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+    .tile .value { font-size: 26px; }
+    .tile #sun { font-size: 20px; }
+  }
 </style>
 </head>
 <body>
@@ -141,6 +178,63 @@
 </header>
 
 <main>
+  <section class="scene" id="scene" aria-label="Live satellite view">
+    <svg viewBox="-25 0 450 640" aria-hidden="true">
+      <defs>
+        <radialGradient id="sun-halo"><stop offset="0" stop-color="#fff3c4"/><stop offset=".22" stop-color="#ffd76a"/><stop offset=".3" stop-color="#ffb93b" stop-opacity=".45"/><stop offset="1" stop-color="#ffb93b" stop-opacity="0"/></radialGradient>
+        <linearGradient id="foil" x1="0" x2="1"><stop offset="0" stop-color="#f3c763"/><stop offset=".55" stop-color="#d79b34"/><stop offset="1" stop-color="#94631c"/></linearGradient>
+        <linearGradient id="cells" y1="0" y2="1" x1="0" x2="0"><stop offset="0" stop-color="#2f5fc4"/><stop offset="1" stop-color="#1a3478"/></linearGradient>
+        <linearGradient id="sea" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#3f9be8"/><stop offset=".12" stop-color="#1d62b8"/><stop offset=".4" stop-color="#123c86"/></linearGradient>
+        <clipPath id="earth-clip"><circle cx="200" cy="1040" r="480"/></clipPath>
+        <radialGradient id="glow-green"><stop offset="0" stop-color="#35d07f" stop-opacity=".95"/><stop offset="1" stop-color="#35d07f" stop-opacity="0"/></radialGradient><radialGradient id="glow-yellow"><stop offset="0" stop-color="#ffc542" stop-opacity=".95"/><stop offset="1" stop-color="#ffc542" stop-opacity="0"/></radialGradient><radialGradient id="glow-red"><stop offset="0" stop-color="#ff5c5c" stop-opacity=".95"/><stop offset="1" stop-color="#ff5c5c" stop-opacity="0"/></radialGradient>
+      </defs>
+      <g id="stars"></g>
+      <circle id="sat-sun" cx="200" cy="92" r="92" fill="url(#sun-halo)"/>
+      <circle cx="200" cy="1040" r="492" fill="#6fc0ff" opacity=".18"/>
+      <circle cx="200" cy="1040" r="485" fill="#6fc0ff" opacity=".3"/>
+      <circle cx="200" cy="1040" r="480" fill="url(#sea)"/>
+      <g clip-path="url(#earth-clip)"><g id="earth-spin"></g></g>
+      <rect id="sat-night" x="-1200" y="-200" width="2800" height="1100" fill="#02040c"/>
+      <g id="sat">
+        <g id="waves"><path class="wave" d="M190 402a14 14 0 0 0 20 0"/><path class="wave" d="M181 412a27 27 0 0 0 38 0"/><path class="wave" d="M172 422a40 40 0 0 0 56 0"/></g>
+        <path d="M150 262h-24v6h24zM250 262h24v6h-24z" fill="#8b95ad"/>
+        <g transform="translate(274 265)"><g class="wing"><rect x="0" y="-3" width="24" height="6" fill="#8b95ad"/>
+            <rect x="22" y="-21" width="112" height="42" rx="2" fill="url(#cells)" stroke="#aeb9d2" stroke-width="2"/>
+            <path d="M44.4-21v42M66.8-21v42M89.2-21v42M111.6-21v42M22 0h112" stroke="#6f8fd0" stroke-width="1"/>
+            <path class="glare" d="M22-21h112v14L22 12z" fill="#fff"/></g></g>
+        <g transform="translate(126 265) scale(-1 1)"><g class="wing"><rect x="0" y="-3" width="24" height="6" fill="#8b95ad"/>
+            <rect x="22" y="-21" width="112" height="42" rx="2" fill="url(#cells)" stroke="#aeb9d2" stroke-width="2"/>
+            <path d="M44.4-21v42M66.8-21v42M89.2-21v42M111.6-21v42M22 0h112" stroke="#6f8fd0" stroke-width="1"/>
+            <path class="glare" d="M22-21h112v14L22 12z" fill="#fff"/></g></g>
+        <path d="M200 244v-26" stroke="#aeb9d2" stroke-width="3"/><circle cx="200" cy="215" r="4.5" fill="#dfe6f5"/>
+        <rect x="150" y="244" width="100" height="116" rx="5" fill="url(#foil)"/>
+        <path d="M150 276l100-10M150 322l100 12M180 244l-8 116M228 244l6 116" stroke="#fff" stroke-opacity=".22"/>
+        <rect x="150" y="244" width="100" height="7" rx="3" fill="#ffe6a3"/>
+        <rect x="181" y="262" width="38" height="80" rx="6" fill="#141a2e" stroke="#6b5a2c" stroke-width="1.5"/>
+        <g class="led" id="led-green" style="--c:#35d07f">
+            <circle class="led-glow" cx="200" cy="279" r="18" fill="url(#glow-green)"/>
+            <circle class="led-core" cx="200" cy="279" r="5.5" stroke="#0d1324" stroke-width="1.5"/></g>
+        <g class="led" id="led-yellow" style="--c:#ffc542">
+            <circle class="led-glow" cx="200" cy="302" r="18" fill="url(#glow-yellow)"/>
+            <circle class="led-core" cx="200" cy="302" r="5.5" stroke="#0d1324" stroke-width="1.5"/></g>
+        <g class="led" id="led-red" style="--c:#ff5c5c">
+            <circle class="led-glow" cx="200" cy="325" r="18" fill="url(#glow-red)"/>
+            <circle class="led-core" cx="200" cy="325" r="5.5" stroke="#0d1324" stroke-width="1.5"/></g>
+        <path d="M178 360h44l6 24h-56z" fill="#39435e"/><ellipse cx="200" cy="384" rx="28" ry="7" fill="#1a2138"/><ellipse cx="200" cy="384" rx="17" ry="4" fill="#5aa7e8"/>
+      </g>
+    </svg>
+    <div class="scene-top"><span>Live view</span><span id="mode" class="badge neutral">–</span></div>
+    <div class="scene-bottom">
+      <div><div class="scene-angle" id="scene-angle">–</div><small id="scene-panel">solar panel</small></div>
+      <div class="lights">
+        <div id="key-0" style="--c:#35d07f"><i></i>High, every 1 s</div>
+        <div id="key-1" style="--c:#ffc542"><i></i>Medium, every 2 s</div>
+        <div id="key-2" style="--c:#ff5c5c"><i></i>Low or SAFE, every 5 s</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="data">
   <section class="tiles">
     <div class="card tile">
       <h2>Battery</h2>
@@ -155,7 +249,7 @@
     </div>
     <div class="card tile">
       <h2>Mode</h2>
-      <div id="mode" class="badge neutral">–</div>
+      <div class="value" id="mode-tile">–</div>
       <div class="sub">SAFE &lt; 20 % · exit &gt; 40 %<br>SAFE ≥ 45 °C · exit &lt; 40 °C</div>
     </div>
     <div class="card tile">
@@ -165,15 +259,7 @@
     </div>
     <div class="card tile">
       <h2>Solar panel angle</h2>
-      <div class="panel-gauge">
-        <svg viewBox="0 0 90 52" aria-hidden="true">
-          <path d="M5 47 A40 40 0 0 1 85 47" fill="none" stroke="var(--grid)" stroke-width="2"/>
-          <line x1="5" y1="47" x2="85" y2="47" stroke="var(--grid)" stroke-width="1"/>
-          <line id="panel-needle" x1="45" y1="47" x2="85" y2="47" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"/>
-          <circle cx="45" cy="47" r="3" fill="var(--accent)"/>
-        </svg>
-        <div class="value" id="servo">–</div>
-      </div>
+      <div class="value" id="servo">–</div>
       <div class="sub" id="panel-mode">&nbsp;</div>
     </div>
     <div class="card tile">
@@ -236,11 +322,12 @@
 
   <section class="card">
     <h2>Recent frames</h2>
-    <table>
+    <div class="table-wrap"><table>
       <thead><tr><th>seq</th><th>time</th><th>battery (%)</th><th>light</th><th>temp (°C)</th><th>panel (°)</th><th>mode</th><th>rate</th><th>sun</th></tr></thead>
       <tbody id="frames"></tbody>
-    </table>
+    </table></div>
   </section>
+  </div>
 </main>
 
 <script>
@@ -361,6 +448,91 @@ const lightChart = makeChart($("chart-light"), {
   refs: [{ value: 500, label: "sun 500" }],
 });
 
+// ---------- satellite scene ----------
+const SERVO_SPEED = 50;                       // degrees per second, same as the firmware
+const PANEL_SUN = 90, PANEL_STOWED = 10;      // AUTO angles, same as the firmware
+const LED_FLASH_MS = 300;                     // 200 ms on the board, a bit longer on screen
+const LEDS = ["led-green", "led-yellow", "led-red"];   // HIGH, MEDIUM, LOW
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let shownAngle = null, targetAngle = null, manualTarget = null, lastServo = null, sceneSun = false;
+let ledTimer = 0, lastTick = 0;
+
+function buildSky() {
+  const NS = "http://www.w3.org/2000/svg";
+  const add = (parent, tag, attrs) => {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    parent.appendChild(e);
+  };
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;   // same sky on every load
+  for (let i = 0; i < 110; i++) {
+    const x = rnd() * 800 - 400, y = rnd() * 620, r = 0.5 + rnd() * 1.1, o = 0.35 + rnd() * 0.6;
+    // three copies, 800 px apart, so the drift loops without a jump
+    for (const dx of [0, 800, 1600]) add($("stars"), "circle", { cx: x + dx, cy: y, r, fill: "#dfe8ff", opacity: o });
+  }
+  for (let i = 0; i < 26; i++) {              // land and clouds around the edge of the globe
+    const land = i % 2 === 0, a = i / 26 * 360 + rnd() * 6, d = 480 - (land ? 45 : 18) - rnd() * 40;
+    add($("earth-spin"), "ellipse", { cx: 200, cy: 1040 - d, rx: land ? 30 + rnd() * 38 : 16 + rnd() * 22, ry: land ? 12 + rnd() * 12 : 4 + rnd() * 3,
+      transform: `rotate(${a} 200 1040)`, fill: land ? "#4f9a5f" : "#ffffff", opacity: land ? 0.8 : 0.55 });
+  }
+}
+
+function drawPanel() {
+  // 90 = wings open towards the sun, 10 = folded along the body
+  for (const w of document.querySelectorAll(".wing")) w.setAttribute("transform", `rotate(${90 - shownAngle})`);
+  const light = sceneSun ? Math.sin(shownAngle * Math.PI / 180) : 0;
+  for (const g of document.querySelectorAll(".glare")) g.style.opacity = 0.3 * light;
+  $("scene-angle").textContent = Math.round(shownAngle) + "°";
+}
+
+// Moves the drawing at the servo's real speed, so both arrive together
+function tick(now) {
+  const dt = Math.min(now - lastTick, 100) / 1000;
+  lastTick = now;
+  if (targetAngle !== null && shownAngle !== targetAngle) {
+    const step = reducedMotion ? 180 : SERVO_SPEED * dt, diff = targetAngle - shownAngle;
+    shownAngle = Math.abs(diff) <= step ? targetAngle : shownAngle + Math.sign(diff) * step;
+    drawPanel();
+  }
+  requestAnimationFrame(tick);
+}
+
+// An accepted command tells us where the servo is going before the next frame arrives
+function panelCommandAccepted(command) {
+  if (command.startsWith("SET_PANEL_ANGLE ")) manualTarget = targetAngle = Number(command.split(" ")[1]);
+  else if (command === "SET_PANEL AUTO" || command === "FORCE_SAFE") {
+    manualTarget = null;
+    targetAngle = sceneSun ? PANEL_SUN : PANEL_STOWED;
+  }
+}
+
+function updateScene(t) {
+  sceneSun = t.in_sun;
+  $("scene").classList.toggle("in-eclipse", !t.in_sun);
+  if (t.panel_auto) { manualTarget = null; targetAngle = t.in_sun ? PANEL_SUN : PANEL_STOWED; }
+  else if (manualTarget === null || t.servo === lastServo) manualTarget = targetAngle = t.servo;   // the servo stopped: trust telemetry
+  lastServo = t.servo;
+  if (shownAngle === null) shownAngle = t.servo;
+  drawPanel();
+  $("scene-panel").textContent = t.panel_auto ? "solar panel, automatic" : "solar panel, manual";
+  for (let i = 0; i < 3; i++) $("key-" + i).classList.toggle("active", i === t.rate);
+}
+
+// One flash and one radio pulse per telemetry frame, like the LEDs on the board
+function flashTransmission(rate) {
+  for (const id of LEDS) $(id).classList.remove("on");
+  $(LEDS[rate])?.classList.add("on");
+  clearTimeout(ledTimer);
+  ledTimer = setTimeout(() => $(LEDS[rate])?.classList.remove("on"), LED_FLASH_MS);
+  $("waves").classList.remove("tx");
+  $("waves").getBoundingClientRect();         // restart the CSS animation
+  $("waves").classList.add("tx");
+}
+
+buildSky();
+requestAnimationFrame(tick);
+
 // ---------- telemetry ----------
 function setBadge(node, cls, text) {
   node.className = "badge " + cls;
@@ -391,13 +563,12 @@ function showLatest(t, prev) {
   $("light").textContent = t.light;
   if (t.mode === 1) setBadge($("mode"), "critical", "⚠ SAFE");
   else setBadge($("mode"), "good", "✓ NOMINAL");
+  $("mode-tile").textContent = MODES[t.mode] ?? t.mode;
+  $("mode-tile").style.color = t.mode === 1 ? "var(--critical)" : "var(--good)";
   $("rate").textContent = RATES[t.rate] ?? t.rate;
   $("rate-sub").textContent = PERIODS[t.rate] ?? "";
-  const angle = Math.max(0, Math.min(180, t.servo));
-  const rad = Math.PI - angle * Math.PI / 180;
-  $("panel-needle").setAttribute("x2", (45 + 40 * Math.cos(rad)).toFixed(1));
-  $("panel-needle").setAttribute("y2", (47 - 40 * Math.sin(rad)).toFixed(1));
   $("servo").textContent = t.servo + "°";
+  updateScene(t);
   $("panel-mode").textContent = t.panel_auto ? "AUTO · 90° in sun, 10° in eclipse" : "MANUAL · set from the ground";
   $("temp").textContent = t.rtc_ok ? t.temp_c.toFixed(1) : "–";
   if (t.rtc_ok) $("temp").insertAdjacentHTML("beforeend", " <small>°C</small>");
@@ -429,6 +600,7 @@ function addFrame(t) {
   // reboot without RTC, or the clock switched between uptime and UTC: old times are not comparable
   if (last && (t.timestamp < last.timestamp || t.rtc_ok !== last.rtc_ok)) frames = [];
   frames.push(t);
+  flashTransmission(t.rate);
   if (frames.length > MAX_POINTS) frames.shift();
   renderAll();
 }
@@ -450,6 +622,7 @@ function connectWebSocket() {
 async function pollStatus() {
   try {
     const s = await (await fetch("/api/status")).json();
+    $("scene").classList.toggle("no-signal", !s.link_ok);
     if (s.link_ok) setBadge($("link"), "good", "● LINK OK");
     else setBadge($("link"), "critical", "● NO SIGNAL");
     $("st-rx").textContent = s.frames_received;
@@ -479,6 +652,7 @@ async function switchSource(source) {
     return;
   }
   frames = [];
+  shownAngle = targetAngle = manualTarget = lastServo = null;
   renderAll();
   logLine("—", `source → ${source}`, "");
   await pollStatus();
@@ -510,7 +684,10 @@ async function sendCommand(command) {
     });
     const body = await r.json();
     if (r.status === 504) logLine(time, `>> ${command}`, "timeout", "no reply");
-    else if (body.result === "ACK") logLine(time, `>> ${command}`, "ack", "ACK");
+    else if (body.result === "ACK") {
+      logLine(time, `>> ${command}`, "ack", "ACK");
+      panelCommandAccepted(command);
+    }
     else if (body.result === "NAK") logLine(time, `>> ${command}`, "nak", `NAK ${body.reason}`);
     else logLine(time, `>> ${command}`, "nak", "error");
   } catch {
