@@ -16,7 +16,9 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from ground.frame import Ack
-from ground.live import open_link
+from serial.tools import list_ports
+
+from ground.live import ARDUINO_VIDS, open_link
 from ground.station import GroundStation
 
 
@@ -27,11 +29,16 @@ PANEL = Path(__file__).parent / "static" / "index.html"
 async def lifespan(app: FastAPI):
     # al arrancar el servidor: abrir el enlace y empezar a recibir
     app.state.source = os.environ.get("GROUND_PORT", "sim")
-    app.state.station = GroundStation(open_link(app.state.source))
+    app.state.station = make_station(app.state.source)
     app.state.station.start()
     yield
     # al apagar el servidor: cerrar el enlace
     app.state.station.stop()
+
+
+def make_station(source: str) -> GroundStation:
+    """Abre el enlace y arma la estación, que sabe reabrirlo sola si se cae."""
+    return GroundStation(open_link(source), reopen=lambda: open_link(source))
 
 
 app = FastAPI(title="Satellite Ground Station", lifespan=lifespan)
@@ -59,6 +66,8 @@ def get_status():
     s = station()
     return {
         "source": app.state.source,
+        "device": getattr(s.link, "port", None),  # el puerto real (útil con "auto")
+        "reconnects": s.reconnects,
         "link_ok": s.link_ok,
         "frames_received": s.frames_received,
         "lost_frames": s.lost_frames,
@@ -94,14 +103,23 @@ async def post_command(req: CommandRequest):
 def set_source(req: SourceRequest):
     """Cambia la fuente de datos en caliente: simulador o placa."""
     try:
-        link = open_link(req.source)  # primero abrir la nueva: si falla, la vieja sigue andando
+        new_station = make_station(req.source)  # primero abrir la nueva: si falla, la vieja sigue andando
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"cannot open {req.source}: {exc}")
     station().stop()
-    app.state.station = GroundStation(link)
+    app.state.station = new_station
     app.state.station.start()
     app.state.source = req.source
     return {"source": req.source}
+
+
+@app.get("/api/ports")
+def get_ports():
+    """Puertos serie disponibles en esta máquina, marcando cuáles parecen una placa Arduino."""
+    return [
+        {"device": p.device, "description": p.description, "is_arduino": p.vid in ARDUINO_VIDS}
+        for p in list_ports.comports()
+    ]
 
 
 @app.websocket("/ws/telemetry")

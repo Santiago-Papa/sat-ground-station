@@ -73,7 +73,6 @@
   .trend { font-weight: 600; }
   .trend.up { color: var(--charge); }
   .trend.down { color: var(--drain); }
-  .pending { color: var(--text-secondary); font-size: 12px; font-style: italic; }
   .panel-gauge { display: flex; align-items: center; gap: 14px; }
   .panel-gauge svg { width: 90px; height: 52px; flex: none; }
   .clock { font-family: var(--mono); font-size: 13px; }
@@ -128,8 +127,8 @@
 <header>
   <h1>🛰 Ground Station</h1>
   <span id="link" class="badge neutral">● connecting…</span>
-  <span class="clock" title="Satellite clock: uptime until the RTC (DS3231) is connected">
-    <span class="muted">SAT CLOCK</span> <b id="clock">--:--:--</b> <span class="muted" id="seq"></span>
+  <span class="clock" title="Satellite clock: UTC from the RTC (DS3231), or uptime if the RTC is not available">
+    <span class="muted">SAT CLOCK</span> <b id="clock">--:--:--</b> <span class="muted" id="clock-kind"></span> <span class="muted" id="seq"></span>
   </span>
   <span class="spacer"></span>
   <span id="error" role="alert"></span>
@@ -138,7 +137,7 @@
     <button id="src-sim" type="button">Simulator</button>
     <button id="src-hw" type="button">Hardware</button>
   </div>
-  <input id="port" value="/dev/ttyACM0" size="14" aria-label="Serial port">
+  <input id="port" value="auto" size="14" aria-label="Serial port" title="auto = find the Arduino by its USB id, or type a port like /dev/ttyACM0">
 </header>
 
 <main>
@@ -157,7 +156,7 @@
     <div class="card tile">
       <h2>Mode</h2>
       <div id="mode" class="badge neutral">–</div>
-      <div class="sub">SAFE &lt; 20 % · exit &gt; 40 %</div>
+      <div class="sub">SAFE &lt; 20 % · exit &gt; 40 %<br>SAFE ≥ 45 °C · exit &lt; 40 °C</div>
     </div>
     <div class="card tile">
       <h2>Report rate</h2>
@@ -175,12 +174,12 @@
         </svg>
         <div class="value" id="servo">–</div>
       </div>
-      <div class="sub pending">servo not connected yet (reports 0°)</div>
+      <div class="sub" id="panel-mode">&nbsp;</div>
     </div>
     <div class="card tile">
       <h2>Temperature</h2>
       <div class="value" id="temp">–</div>
-      <div class="sub pending">DS3231 not connected yet (reports 0.0)</div>
+      <div class="sub" id="temp-sub">&nbsp;</div>
     </div>
   </section>
 
@@ -198,6 +197,12 @@
         <button data-cmd="FORCE_SAFE" class="danger">FORCE_SAFE</button>
         <button data-cmd="CLEAR_SAFE">CLEAR_SAFE</button>
       </div>
+      <form class="group" id="panel-form">
+        <span class="label">SET_PANEL</span>
+        <button type="button" data-cmd="SET_PANEL AUTO">AUTO</button>
+        <input id="panel-angle" type="number" min="10" max="170" value="45" required style="width:70px" aria-label="Panel angle in degrees">
+        <button type="submit">Set angle</button>
+      </form>
       <form class="group" id="free-form">
         <input id="free" placeholder="custom command" size="16" aria-label="Custom command">
         <button type="submit">Send</button>
@@ -224,13 +229,15 @@
       <span>Lost (seq gaps) <b id="st-lost">0</b></span>
       <span>CRC / framing errors <b id="st-err">0</b></span>
       <span>Source <b id="st-src">–</b></span>
+      <span>Device <b id="st-dev">–</b></span>
+      <span>Reconnects <b id="st-rec">0</b></span>
     </div>
   </section>
 
   <section class="card">
     <h2>Recent frames</h2>
     <table>
-      <thead><tr><th>seq</th><th>uptime (s)</th><th>battery (%)</th><th>light</th><th>temp (°C)</th><th>panel (°)</th><th>mode</th><th>rate</th><th>sun</th></tr></thead>
+      <thead><tr><th>seq</th><th>time</th><th>battery (%)</th><th>light</th><th>temp (°C)</th><th>panel (°)</th><th>mode</th><th>rate</th><th>sun</th></tr></thead>
       <tbody id="frames"></tbody>
     </table>
   </section>
@@ -295,9 +302,9 @@ function makeChart(container, opts) {
     const t0 = data[0].timestamp, t1 = Math.max(data[data.length - 1].timestamp, t0 + 1);
     const x = (t) => M.left + (t - t0) / (t1 - t0) * pw;
     const first = el("text", { x: M.left, y: H - 4, fill: muted, "font-size": 11 });
-    first.textContent = `${t0} s`;
+    first.textContent = formatClock(t0);
     const last = el("text", { x: M.left + pw, y: H - 4, fill: muted, "font-size": 11, "text-anchor": "end" });
-    last.textContent = `${data[data.length - 1].timestamp} s`;
+    last.textContent = formatClock(data[data.length - 1].timestamp);
 
     const pts = data.map((d) => [x(d.timestamp), y(opts.value(d))]);
     const line = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1)).join("");
@@ -326,7 +333,7 @@ function makeChart(container, opts) {
       const key = document.createElement("span"); key.className = "key"; key.style.background = color;
       const strong = document.createElement("strong"); strong.textContent = opts.format(opts.value(d));
       const meta = document.createElement("div"); meta.className = "muted";
-      meta.textContent = `seq ${d.seq} · t = ${d.timestamp} s`;
+      meta.textContent = `seq ${d.seq} · ${formatClock(d.timestamp)}`;
       tip.append(key, strong, meta);
       tip.style.display = "block";
       const left = cx * (box.width / W);
@@ -361,7 +368,7 @@ function setBadge(node, cls, text) {
 }
 
 function formatClock(seconds) {
-  const h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60, sec = seconds % 60;
+  const h = Math.floor(seconds / 3600) % 24, m = Math.floor(seconds / 60) % 60, sec = seconds % 60;
   return [h, m, sec].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
@@ -391,8 +398,11 @@ function showLatest(t, prev) {
   $("panel-needle").setAttribute("x2", (45 + 40 * Math.cos(rad)).toFixed(1));
   $("panel-needle").setAttribute("y2", (47 - 40 * Math.sin(rad)).toFixed(1));
   $("servo").textContent = t.servo + "°";
-  $("temp").textContent = t.temp_c.toFixed(1);
-  $("temp").insertAdjacentHTML("beforeend", " <small>°C</small>");
+  $("panel-mode").textContent = t.panel_auto ? "AUTO · 90° in sun, 10° in eclipse" : "MANUAL · set from the ground";
+  $("temp").textContent = t.rtc_ok ? t.temp_c.toFixed(1) : "–";
+  if (t.rtc_ok) $("temp").insertAdjacentHTML("beforeend", " <small>°C</small>");
+  $("temp-sub").textContent = t.rtc_ok ? "DS3231 sensor" : "RTC not available";
+  $("clock-kind").textContent = t.rtc_ok ? "UTC" : "uptime";
   $("clock").textContent = formatClock(t.timestamp);
   $("seq").textContent = "· frame #" + t.seq;
 }
@@ -404,7 +414,7 @@ function renderAll() {
   body.textContent = "";
   for (const t of frames.slice(-8).reverse()) {
     const tr = document.createElement("tr");
-    for (const v of [t.seq, t.timestamp, t.battery_pct.toFixed(1), t.light, t.temp_c.toFixed(1), t.servo,
+    for (const v of [t.seq, formatClock(t.timestamp), t.battery_pct.toFixed(1), t.light, t.rtc_ok ? t.temp_c.toFixed(1) : "–", t.servo,
                      MODES[t.mode] ?? t.mode, RATES[t.rate] ?? t.rate, t.in_sun ? "yes" : "no"]) {
       const td = document.createElement("td"); td.textContent = v; tr.appendChild(td);
     }
@@ -416,7 +426,8 @@ function renderAll() {
 function addFrame(t) {
   const last = frames[frames.length - 1];
   if (last && last.seq === t.seq && last.timestamp === t.timestamp) return;
-  if (last && t.timestamp < last.timestamp) frames = [];   // the satellite rebooted
+  // reboot without RTC, or the clock switched between uptime and UTC: old times are not comparable
+  if (last && (t.timestamp < last.timestamp || t.rtc_ok !== last.rtc_ok)) frames = [];
   frames.push(t);
   if (frames.length > MAX_POINTS) frames.shift();
   renderAll();
@@ -445,6 +456,8 @@ async function pollStatus() {
     $("st-lost").textContent = s.lost_frames;
     $("st-err").textContent = s.crc_errors;
     $("st-src").textContent = s.source;
+    $("st-dev").textContent = s.device ?? "simulator";
+    $("st-rec").textContent = s.reconnects;
     if (s.source !== currentSource) {
       currentSource = s.source;
       $("src-sim").classList.toggle("active", s.source === "sim");
@@ -507,6 +520,10 @@ async function sendCommand(command) {
   }
 }
 document.querySelectorAll("[data-cmd]").forEach((b) => (b.onclick = () => sendCommand(b.dataset.cmd)));
+$("panel-form").onsubmit = (ev) => {
+  ev.preventDefault();
+  sendCommand("SET_PANEL_ANGLE " + Number($("panel-angle").value));
+};
 $("free-form").onsubmit = (ev) => {
   ev.preventDefault();
   const v = $("free").value.trim();

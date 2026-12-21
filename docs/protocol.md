@@ -1,6 +1,6 @@
 # Satellite ↔ Ground Station Protocol
 
-**Document version:** 1.1 (2026-12-20)
+**Document version:** 1.2 (2026-12-21)
 **Wire protocol version (`VER` byte):** 1
 
 This document is the contract between the satellite firmware (`firmware/sat_firmware`)
@@ -71,7 +71,8 @@ A frame whose CRC does not match is **discarded** by the receiver.
 | `0x12` | NAK | satellite → ground | Defined (v1.1) |
 
 Uplink (ground → satellite): until binary commands are defined, commands are sent as text lines
-(`PING`, `SET_RATE HIGH|MEDIUM|LOW`, `FORCE_SAFE`, `CLEAR_SAFE`), terminated by `\n`.
+(`PING`, `SET_RATE HIGH|MEDIUM|LOW`, `FORCE_SAFE`, `CLEAR_SAFE`,
+`SET_PANEL AUTO`, `SET_PANEL_ANGLE <10-170>`), terminated by `\n`.
 
 Downlink (satellite → ground): **everything is a binary frame** with SYNC and CRC
 (TELEMETRY, ACK, NAK). The satellite never sends free text on the link.
@@ -81,16 +82,33 @@ Downlink (satellite → ground): **everything is a binary frame** with SYNC and 
 | Offset | Field | Type | Unit / scale | Notes |
 |---|---|---|---|---|
 | 0 | seq | uint16 | counter | Increments every frame, wraps 65535 → 0. Gaps mean lost frames. |
-| 2 | timestamp | uint32 | seconds | Uptime for now. Will be RTC time (DS3231). |
+| 2 | timestamp | uint32 | seconds | Unix time, UTC, from the DS3231 if flag `RTC_OK` is set. Otherwise, uptime. |
 | 6 | light | uint16 | raw ADC 0–1023 | LDR reading. |
 | 8 | battery | uint16 | 0.1 % | `725` = 72.5 %. Range 0–1000. |
-| 10 | temp | int16 | 0.1 °C | From DS3231. `0` until the RTC is connected. |
+| 10 | temp | int16 | 0.1 °C | From the DS3231. Valid only if flag `RTC_OK` is set, otherwise `0`. |
 | 12 | mode | uint8 | enum | `0` NOMINAL, `1` SAFE. |
 | 13 | rate | uint8 | enum | `0` HIGH (1 s), `1` MEDIUM (2 s), `2` LOW (5 s). |
-| 14 | servo | uint8 | degrees 0–180 | Solar panel angle. `0` until the servo is connected. |
-| 15 | flags | uint8 | bit field | bit 0 = in sun. Bits 1–7 reserved (0). |
+| 14 | servo | uint8 | degrees 0–180 | Current solar panel angle. `90` faces the sun, `10` is stowed. |
+| 15 | flags | uint8 | bit field | See below. |
 
 Total frame size: 2 + 3 + 16 + 2 = **23 bytes**.
+
+### Flags
+
+| Bit | Name | Meaning when set |
+|---|---|---|
+| 0 | IN_SUN | The light sensor reads above 500. |
+| 1 | RTC_OK | The DS3231 answers and kept its time: `timestamp` is UTC and `temp` is valid. |
+| 2 | PANEL_AUTO | The satellite controls the panel. Clear = fixed angle set from the ground. |
+| 3–7 | – | Reserved (0). Receivers must ignore them. |
+
+### Solar panel and SAFE mode
+
+- In AUTO the panel goes to 90° in the sun and to 10° in eclipse. `SET_PANEL_ANGLE` switches to manual.
+- Simulated solar charge is proportional to `sin(angle)`.
+- The satellite enters SAFE when battery < 20 % or temperature ≥ 45 °C. SAFE forces LOW rate and AUTO panel,
+  so a wrong command from the ground cannot keep the battery from charging.
+- `CLEAR_SAFE` is accepted only with battery > 40 % and temperature < 40 °C.
 
 ### Example
 
@@ -130,7 +148,7 @@ Every command received by the satellite is answered with exactly one ACK or NAK 
 - `PING` has no special reply: it is answered with an ACK whose payload is `PING`.
 - Frame length is variable: 2 (SYNC) + 3 (VER, TYPE, LEN) + LEN + 2 (CRC). The receiver must use `LEN`, not a fixed size.
 
-NAK reasons: `unknown_command`, `too_long`, `bad_value`, `safe_mode`, `not_in_safe`, `battery_low`.
+NAK reasons: `unknown_command`, `too_long`, `bad_value`, `safe_mode`, `not_in_safe`, `battery_low`, `too_hot`.
 
 ### Examples
 
@@ -162,7 +180,7 @@ every reply protected by the CRC, and the rejection reason is still visible in t
 - **Wire version** (`VER` byte): changes only when the bytes on the wire change.
   - Fix or clarification in the text, no byte changes: `1.0 → 1.1`, `VER` stays `1`.
   - New or changed field: `→ 2.0`, `VER = 2`. The ground station must keep accepting `VER = 1`.
-  - Defining a previously reserved frame type, with existing frames unchanged: minor version
+  - Defining a previously reserved frame type or flag bit, with existing frames unchanged: minor version
     (`1.0 → 1.1`), `VER` stays `1`. Older receivers drop it as an unknown TYPE (section 3, rule 4).
 - History is kept by Git; there is a single `protocol.md` (no copies per version).
 
@@ -172,3 +190,4 @@ every reply protected by the CRC, and the rejection reason is still visible in t
 |---|---|---|
 | 1.0 | 2026-12-20 | Initial version: frame format, CRC, TELEMETRY payload. |
 | 1.1 | 2026-12-20 | Define ACK (`0x11`) and NAK (`0x12`) frames with ASCII payload; all downlink traffic is framed. Fixes text replies being discarded by the ground frame reader. |
+| 1.2 | 2026-12-21 | RTC, servo and rate LEDs connected: UTC `timestamp`, real `temp` and `servo`, flags `RTC_OK` and `PANEL_AUTO`, commands `SET_PANEL AUTO` and `SET_PANEL_ANGLE`, NAK reason `too_hot`. |

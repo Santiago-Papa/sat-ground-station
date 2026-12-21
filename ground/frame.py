@@ -15,6 +15,11 @@ TYPE_NAK = 0x12
 TELEMETRY_FORMAT = "<HIHHhBBBB"
 TELEMETRY_LEN = 16
 
+# bits del campo flags
+FLAG_IN_SUN = 0x01
+FLAG_RTC_OK = 0x02
+FLAG_PANEL_AUTO = 0x04
+
 
 class FrameError(Exception):
     """La trama no es válida y hay que descartarla."""
@@ -31,6 +36,8 @@ class Telemetry:
     rate: int
     servo: int
     in_sun: bool
+    rtc_ok: bool = False  # True: timestamp es UTC y temp_c es válida
+    panel_auto: bool = False
 
 
 @dataclass
@@ -80,7 +87,9 @@ def parse_telemetry_payload(payload: bytes) -> Telemetry:
         mode=mode,
         rate=rate,
         servo=servo,
-        in_sun=bool(flags & 0x01),
+        in_sun=bool(flags & FLAG_IN_SUN),
+        rtc_ok=bool(flags & FLAG_RTC_OK),
+        panel_auto=bool(flags & FLAG_PANEL_AUTO),
     )
 
 

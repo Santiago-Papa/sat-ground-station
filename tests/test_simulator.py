@@ -1,5 +1,7 @@
+import pytest
+
 from ground.frame import Ack, Nak, decode_frame
-from ground.simulator import MODE_SAFE, RATE_HIGH, RATE_LOW, SimulatedSatellite, SimulatedSerial
+from ground.simulator import MODE_NOMINAL, MODE_SAFE, RATE_HIGH, RATE_LOW, SimulatedSatellite, SimulatedSerial
 from ground.stream import FrameReader
 
 
@@ -80,3 +82,58 @@ def test_simulated_serial_speaks_the_same_protocol():
     assert frames[0] == Ack("SET_RATE HIGH")
     assert frames[1].rate == RATE_HIGH
     assert reader.errors == 0
+
+
+def test_panel_opens_in_sun_and_stows_in_eclipse():
+    sat = SimulatedSatellite(light_fn=dark)
+    sat.advance(5000)
+    assert sat.panel_angle == 10
+    sat.light_fn = sunny
+    sat.advance(5000)
+    assert sat.panel_angle == 90
+
+
+def test_manual_panel_angle_and_back_to_auto():
+    sat = SimulatedSatellite(light_fn=sunny)
+    assert decode_frame(sat.handle_command("SET_PANEL_ANGLE 45")) == Ack("SET_PANEL_ANGLE 45")
+    frame = FrameReader().feed(sat.advance(4000))[-1]
+    assert (frame.servo, frame.panel_auto) == (45, False)
+    assert decode_frame(sat.handle_command("SET_PANEL AUTO")) == Ack("SET_PANEL AUTO")
+    frame = FrameReader().feed(sat.advance(4000))[-1]
+    assert (frame.servo, frame.panel_auto) == (90, True)
+
+
+@pytest.mark.parametrize("value", ["", "HOLA", "9x", "-20", "9", "171"])
+def test_panel_angle_bad_values(value):
+    sat = SimulatedSatellite()
+    assert decode_frame(sat.handle_command(f"SET_PANEL_ANGLE {value}")) == Nak("bad_value")
+    assert sat.panel_auto
+
+
+def test_stowed_panel_in_sun_ends_in_safe_mode_and_recovers():
+    sat = SimulatedSatellite(battery=30.0, light_fn=sunny)
+    sat.handle_command("SET_PANEL_ANGLE 10")
+    sat.advance(20_000)
+    assert sat.mode == MODE_SAFE  # plegado casi no carga: la batería cayó
+    assert decode_frame(sat.handle_command("SET_PANEL_ANGLE 10")) == Nak("safe_mode")
+    sat.advance(20_000)
+    assert sat.panel_angle == 90  # SAFE devolvió el panel a AUTO
+    assert sat.battery > 40
+
+
+def test_high_temperature_enters_safe_mode_with_hysteresis():
+    sat = SimulatedSatellite(light_fn=sunny)
+    sat.temp = 50.0
+    sat.advance(1000)
+    assert sat.mode == MODE_SAFE
+    assert decode_frame(sat.handle_command("CLEAR_SAFE")) == Nak("too_hot")
+    sat.temp = 39.0
+    assert decode_frame(sat.handle_command("CLEAR_SAFE")) == Ack("CLEAR_SAFE")
+    assert sat.mode == MODE_NOMINAL
+
+
+def test_timestamp_is_utc_only_with_rtc():
+    with_rtc = FrameReader().feed(SimulatedSatellite(start_time=1_797_000_000).advance(2000))[0]
+    assert (with_rtc.timestamp, with_rtc.rtc_ok) == (1_797_000_002, True)
+    without_rtc = FrameReader().feed(SimulatedSatellite().advance(2000))[0]
+    assert (without_rtc.timestamp, without_rtc.rtc_ok, without_rtc.temp_c) == (2, False, 0.0)
