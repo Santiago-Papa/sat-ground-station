@@ -11,15 +11,17 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from ground.explain import explain_frame
 from ground.frame import Ack
 from serial.tools import list_ports
 
 from ground.live import ARDUINO_VIDS, open_link
 from ground.station import GroundStation
+from ground.stream import RAW_LOG_SIZE
 
 
 PANEL = Path(__file__).parent / "static" / "index.html"
@@ -86,6 +88,13 @@ def get_latest():
 @app.get("/api/telemetry/history")
 def get_history(limit: int = 60):
     return [asdict(t) for t in list(station().history)[-limit:]]
+
+
+@app.get("/api/frames/raw")
+def get_raw_frames(limit: int = Query(default=8, ge=1, le=RAW_LOG_SIZE)):
+    """Últimas tramas recibidas (telemetría, ACK y NAK) en hexadecimal y explicadas campo por campo."""
+    newest_first = list(station().reader.raw_log)[::-1][:limit]
+    return [{"id": r.id, "received_at": r.received_at, **explain_frame(r.data)} for r in newest_first]
 
 
 @app.post("/api/commands")

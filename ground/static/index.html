@@ -152,6 +152,28 @@
   th:first-child, td:first-child { text-align: left; }
   .stats { display: flex; gap: 20px; flex-wrap: wrap; color: var(--text-secondary); font-size: 13px; }
   .stats b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+  /* ---- raw frames ---- */
+  #raw[hidden] { display: none; }
+  #raw { --sync: #ff8a4c; --header: #a99bff; --payload: #4aa3ff; --crc: #35d07f; }
+  .raw-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 12px; }
+  .raw-head h2 { margin: 0; }
+  .raw-legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--text-secondary); font-size: 12px; margin-left: auto; }
+  .raw-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--c); margin-right: 5px; }
+  .g-sync { --c: var(--sync); } .g-header { --c: var(--header); } .g-payload { --c: var(--payload); } .g-crc { --c: var(--crc); }
+  #raw-fields { display: flex; flex-wrap: wrap; gap: 6px; min-height: 164px; align-content: flex-start; }
+  .raw-field { border-top: 3px solid var(--c); background: var(--surface-2); border-radius: 4px; padding: 6px 9px; min-width: 0; }
+  .raw-field b { display: block; font: 600 17px/1.3 var(--mono); color: var(--c); overflow-wrap: anywhere; }
+  .raw-field span { display: block; font-size: 12px; color: var(--text-secondary); }
+  .raw-field em { display: block; font-style: normal; font-size: 13px; font-variant-numeric: tabular-nums; }
+  #raw-list { margin-top: 12px; display: grid; gap: 2px; max-height: 210px; overflow-y: auto; }
+  #raw-list button { display: flex; gap: 14px; width: 100%; text-align: left; border-color: transparent; background: transparent;
+                     padding: 4px 8px; font: 12.5px/1.5 var(--mono); }
+  #raw-list button:hover { border-color: var(--border); }
+  #raw-list button.selected { background: var(--surface-2); border-color: var(--accent); }
+  #raw-list .time { color: var(--text-secondary); }
+  #raw-list .type { flex: 0 0 76px; }
+  #raw-list .bytes { min-width: 0; overflow-wrap: anywhere; }
+  #raw-toggle[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
   #error { color: var(--critical); font-size: 13px; }
   @media (max-width: 960px) {
     .tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
@@ -169,6 +191,7 @@
   </span>
   <span class="spacer"></span>
   <span id="error" role="alert"></span>
+  <button id="raw-toggle" type="button" aria-expanded="false" aria-controls="raw">Raw frames</button>
   <span class="label" style="color:var(--text-secondary)">Source</span>
   <div class="seg" role="group" aria-label="Data source">
     <button id="src-sim" type="button">Simulator</button>
@@ -235,6 +258,20 @@
   </section>
 
   <div class="data">
+  <section class="card" id="raw" hidden>
+    <div class="raw-head">
+      <h2>Raw frame</h2>
+      <span id="raw-title">waiting for a frame…</span>
+      <button id="raw-live" type="button" hidden>Back to live</button>
+      <span class="raw-legend">
+        <span class="g-sync"><i></i>Sync</span><span class="g-header"><i></i>Header</span>
+        <span class="g-payload"><i></i>Payload</span><span class="g-crc"><i></i>CRC</span>
+      </span>
+    </div>
+    <div id="raw-fields"></div>
+    <div id="raw-list" role="group" aria-label="Last frames received, click one to inspect it"></div>
+  </section>
+
   <section class="tiles">
     <div class="card tile">
       <h2>Battery</h2>
@@ -601,6 +638,7 @@ function addFrame(t) {
   if (last && (t.timestamp < last.timestamp || t.rtc_ok !== last.rtc_ok)) frames = [];
   frames.push(t);
   flashTransmission(t.rate);
+  loadRaw();
   if (frames.length > MAX_POINTS) frames.shift();
   renderAll();
 }
@@ -617,6 +655,62 @@ function connectWebSocket() {
   ws.onmessage = (ev) => addFrame(JSON.parse(ev.data));
   ws.onclose = () => setTimeout(connectWebSocket, 2000);   // reconnect if the server restarts
 }
+
+// ---------- raw frames ----------
+let rawFrames = [], pinnedRaw = null;         // null = follow the newest frame
+
+function textNode(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  e.textContent = text;
+  return e;
+}
+
+async function loadRaw() {
+  if ($("raw").hidden) return;                // nothing to update while the view is closed
+  try {
+    const r = await fetch("/api/frames/raw?limit=20");
+    if (!r.ok) return;
+    rawFrames = await r.json();
+    renderRaw();
+  } catch { /* server offline: the link badge already says so */ }
+}
+
+function renderRaw() {
+  const shown = pinnedRaw ?? rawFrames[0];
+  $("raw-live").hidden = pinnedRaw === null;
+  $("raw-title").textContent = shown ? `${shown.type}, ${shown.size} bytes` + (pinnedRaw ? ", paused" : ", live") : "waiting for a frame…";
+  $("raw-fields").replaceChildren(...(shown?.fields ?? []).map((f) => {
+    const box = textNode("div", "raw-field g-" + f.group, "");
+    box.append(textNode("b", "", f.hex), textNode("span", "", f.name), textNode("em", "", f.value));
+    return box;
+  }));
+  const focused = document.activeElement?.dataset?.rawId;   // the list is rebuilt: keep keyboard focus
+  $("raw-list").replaceChildren(...rawFrames.map((f) => {
+    const row = textNode("button", f.id === shown.id ? "selected" : "", "");
+    row.type = "button";
+    row.dataset.rawId = f.id;
+    row.append(textNode("span", "time", new Date(f.received_at * 1000).toLocaleTimeString("en-GB")),
+               textNode("span", "type", f.type), textNode("span", "bytes", f.hex));
+    return row;
+  }));
+  if (focused) $("raw-list").querySelector(`[data-raw-id="${focused}"]`)?.focus();
+}
+
+// One listener on the list: rows are replaced with every frame, the list is not
+$("raw-list").onpointerdown = $("raw-list").onclick = (ev) => {
+  if (ev.type === "pointerdown" && ev.pointerType !== "mouse") return;   // a finger may be scrolling
+  const id = Number(ev.target.closest("button")?.dataset.rawId);
+  const frame = rawFrames.find((f) => f.id === id);
+  if (frame && pinnedRaw?.id !== id) { pinnedRaw = frame; renderRaw(); }
+};
+$("raw-live").onclick = () => { pinnedRaw = null; renderRaw(); };
+$("raw-toggle").onclick = () => {
+  $("raw").hidden = !$("raw").hidden;
+  $("raw-toggle").setAttribute("aria-expanded", String(!$("raw").hidden));
+  pinnedRaw = null;
+  loadRaw();
+};
 
 // ---------- link status + source ----------
 async function pollStatus() {
@@ -653,6 +747,8 @@ async function switchSource(source) {
   }
   frames = [];
   shownAngle = targetAngle = manualTarget = lastServo = null;
+  pinnedRaw = null;
+  loadRaw();
   renderAll();
   logLine("—", `source → ${source}`, "");
   await pollStatus();
@@ -693,6 +789,7 @@ async function sendCommand(command) {
   } catch {
     logLine(time, `>> ${command}`, "timeout", "server offline");
   } finally {
+    loadRaw();                                 // show the ACK or NAK that just arrived
     buttons.forEach((b) => (b.disabled = false));
   }
 }
