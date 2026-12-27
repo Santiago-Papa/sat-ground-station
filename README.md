@@ -8,7 +8,7 @@ No hardware is needed to try it: the ground station includes a simulated satelli
 
 ![Web panel showing a decoded telemetry frame](docs/images/panel.png)
 
-<!-- VIDEO: replace this line with  [Watch the demo (2 min)](URL)  -->
+▶ [Watch the demo video](https://youtu.be/WAtJjQ8lYTE) (in Spanish)
 
 ## Quick start
 
