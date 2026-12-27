@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build -t sat-ground-station .
+      - run: docker run -d --name ground -p 8000:8000 sat-ground-station
+      - run: curl --fail --retry 10 --retry-connrefused --retry-delay 1 http://localhost:8000/api/status
+      - if: always()
+        run: docker logs ground
